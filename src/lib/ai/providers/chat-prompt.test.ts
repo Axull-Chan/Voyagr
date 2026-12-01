@@ -10,6 +10,7 @@ import {
   buildChatPrompt,
   chatCapabilityGuide,
   forecastLine,
+  stayLine,
 } from "@/lib/ai/providers/chat-edit-shared"
 import type { Candidates } from "@/lib/ai/providers/venue-grounded"
 import type { ChatEditRequest, ChatItinerarySnapshot } from "@/lib/ai/types"
@@ -214,5 +215,56 @@ describe("system prompt", () => {
       expect(guide).toContain(label)
       expect(source).toContain(label)
     }
+  })
+})
+
+describe("booked stays in the prompt", () => {
+  const booking = {
+    status: "booked" as const,
+    confirmationCode: "2Q8XK1",
+    total: 438.2,
+    currency: "EUR",
+    refundableUntil: "2027-02-25T09:59:00Z",
+    refundable: true,
+  }
+
+  it("states a booked stay's reservation facts exactly, with no estimate", () => {
+    const line = stayLine({ name: "Casa do Rio", nights: 2, pricePerNight: null, isExample: false, booking }, "EUR")
+    expect(line).toBe(
+      "Stay: Casa do Rio · BOOKED reservation · confirmation 2Q8XK1 · 2 nights · paid exactly EUR 438.2 · free cancellation until 2027-02-25 09:59 UTC"
+    )
+    expect(line).not.toContain("est.")
+  })
+
+  it("says non-refundable and a missing code plainly rather than leaving gaps to fill", () => {
+    const line = stayLine(
+      { name: "X", nights: 1, pricePerNight: null, isExample: false, booking: { ...booking, confirmationCode: null, refundable: false, refundableUntil: null } },
+      "EUR"
+    )
+    expect(line).toContain("no confirmation code given")
+    expect(line).toContain("non-refundable")
+  })
+
+  it("marks a planned stay as not booked, and an example as not real", () => {
+    expect(stayLine({ name: "Plan", nights: 2, pricePerNight: 110, isExample: false, booking: null }, "EUR")).toBe(
+      "Stay: Plan (planned, not booked) · 2 nights · est. EUR 110/night"
+    )
+    expect(stayLine({ name: "Ex", nights: 2, pricePerNight: 110, isExample: true }, "EUR")).toContain("EXAMPLE")
+  })
+
+  it("forbids claiming to book, change or cancel, and points to the Stays panel", () => {
+    expect(CHAT_GROUNDING_RULES).toMatch(/You cannot book, change or cancel a hotel reservation/)
+    expect(CHAT_GROUNDING_RULES).toMatch(/never say or imply that you did/)
+    expect(CHAT_GROUNDING_RULES).toMatch(/booked ONLY if its line says BOOKED reservation/)
+    expect(CHAT_GROUNDING_RULES).toContain("'Find a hotel'")
+    const guide = chatCapabilityGuide(request.dailyLimits)
+    expect(guide).not.toMatch(/does not book anything/)
+    expect(guide).toContain("Stays panel ('Find a hotel')")
+  })
+
+  it("names the Stays panel controls that really exist", () => {
+    const aside = readFileSync(join(process.cwd(), "src/features/trips/components/detail/trip-aside.tsx"), "utf8")
+    expect(aside).toContain("Find a hotel")
+    expect(aside).toContain("Details")
   })
 })

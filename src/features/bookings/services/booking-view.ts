@@ -148,6 +148,17 @@ export function bookingPrice(b: {
   return { amount: Number(latest), confirmed: false }
 }
 
+/**
+ * "≈ €462.10 in the trip's currency, at today's rate" — only when the booking
+ * was priced in another currency and a rate exists. The exact amount paid is
+ * always shown first, in the booking's own currency; this is the label that
+ * says the budget's figure was converted rather than quoted.
+ */
+export function convertedTotalNote(converted: number | null, from: string, to: string): string | null {
+  if (from === to || converted === null || !Number.isFinite(converted)) return null
+  return `≈ ${formatCurrency(converted, to)} in the trip's currency, at today's rate`
+}
+
 /** Check-out default for a trip: the day after its last day (a one-day trip still needs a night). */
 export function defaultStay(startDate: string, endDate: string): { checkIn: string; checkOut: string } {
   const end = endDate > startDate ? endDate : startDate

@@ -4,6 +4,8 @@ import type {
   TripDetail,
 } from "@/features/trips/queries/trip-detail"
 import { toPdfText } from "@/features/trips/pdf/pdf-text"
+import { cancellationText } from "@/features/bookings/services/booking-view"
+import { bookingFactsForStay, isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
 import { convert, type ConversionTable } from "@/services/currency-service"
 import {
   BUDGET_CATEGORIES,
@@ -58,6 +60,10 @@ export interface PdfStay {
   address: string | null
   facts: string | null
   isExample: boolean
+  /** "Booked - confirmation 2Q8XK1" for a reserved stay; null for a planned one. */
+  booking: string | null
+  /** The booking's cancellation terms; null for a planned stay. */
+  cancellation: string | null
 }
 
 export interface PdfLeg {
@@ -299,9 +305,31 @@ function buildDays(detail: TripDetail): PdfDay[] {
   })
 }
 
-function buildStays(detail: TripDetail): PdfStay[] {
+function buildStays(detail: TripDetail, generatedAt: Date): PdfStay[] {
   const { trip } = detail
-  return detail.hotels.map((hotel) => {
+  return staysForSummary(detail.hotels).map((hotel) => {
+    const booked = isBookedStay(hotel) ? bookingFactsForStay(hotel.id, detail.stayBookings ?? []) : null
+    if (isBookedStay(hotel)) {
+      // A reservation prints what was actually agreed: the code, the exact paid
+      // total in the currency it was paid in (never "est."), and its terms.
+      // No guest name, email or provider id is ever loaded into this model.
+      const facts = [
+        hotel.nights ? `${hotel.nights} nights` : null,
+        booked?.total != null ? `${money(booked.total, booked.currency)} paid (exact)` : null,
+      ]
+        .filter(Boolean)
+        .join("  ·  ")
+      return {
+        name: hotel.name,
+        address: hotel.address,
+        facts: facts || null,
+        isExample: false,
+        booking: booked?.confirmationCode ? `Booked - confirmation ${booked.confirmationCode}` : "Booked",
+        cancellation: booked
+          ? cancellationText({ refundable: booked.refundable, freeUntil: booked.refundableUntil }, generatedAt).text
+          : null,
+      }
+    }
     const facts = [
       hotel.nights ? `${hotel.nights} nights` : null,
       // Estimated even for a real listing: the rate is modelled from a cost
@@ -317,6 +345,8 @@ function buildStays(detail: TripDetail): PdfStay[] {
       address: hotel.address,
       facts: facts || null,
       isExample: hotel.source === "mock",
+      booking: null,
+      cancellation: null,
     }
   })
 }
@@ -492,7 +522,7 @@ export function buildTripPdfModel(
           ? "Draft - the itinerary has not been generated yet"
           : null,
     days: buildDays(detail),
-    stays: buildStays(detail),
+    stays: buildStays(detail, generatedAt),
     transport: buildTransport(detail),
     budget,
     expenses,

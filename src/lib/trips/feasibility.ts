@@ -621,10 +621,16 @@ export function legUpdates(
   return updates
 }
 
-/** Where a day starts: the primary real stay, if it has a location. */
+/** Where a day starts: a booked stay, else the primary real stay, if it has a location. */
 export function tripStartPoint(
   hotels: readonly { lat: number | null; lng: number | null; is_primary?: boolean | null; source?: string | null }[]
 ): GeoPoint | null {
+  // A booked stay is where the traveller will actually wake up, so it wins
+  // over any planned stay, primary or not. Then the primary real stay, then
+  // any real one. Example stays never anchor a route: their point is invented.
+  const located = hotels.filter((h) => pointOf(h) !== null)
+  const booked = located.find((h) => h.source === "booking")
+  if (booked) return pointOf(booked)
   const real = hotels.filter((h) => h.source !== "mock")
   const primary = real.find((h) => h.is_primary) ?? real[0]
   return primary ? pointOf(primary) : null

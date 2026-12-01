@@ -206,6 +206,7 @@ export type Database = {
           currency: string
           description: string | null
           expense_date: string
+          hotel_booking_id: string | null
           id: string
           trip_id: string
         }
@@ -216,6 +217,7 @@ export type Database = {
           currency: string
           description?: string | null
           expense_date?: string
+          hotel_booking_id?: string | null
           id?: string
           trip_id: string
         }
@@ -226,10 +228,18 @@ export type Database = {
           currency?: string
           description?: string | null
           expense_date?: string
+          hotel_booking_id?: string | null
           id?: string
           trip_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "expenses_hotel_booking_id_fkey"
+            columns: ["hotel_booking_id"]
+            isOneToOne: false
+            referencedRelation: "hotel_bookings"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "expenses_trip_id_fkey"
             columns: ["trip_id"]

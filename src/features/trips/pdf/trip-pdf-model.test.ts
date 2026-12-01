@@ -247,3 +247,54 @@ describe("text safety", () => {
     expect(m.notes).toBe("note ?")
   })
 })
+
+describe("a booked stay", () => {
+  // Wider than the trip detail ever loads (STAY_BOOKING_COLUMNS), on purpose:
+  // the model must print none of the guest or provider fields even if given them.
+  const bookingRow = {
+    hotel_id: "hotel-b",
+    status: "booked",
+    confirmation_code: "2Q8XK1",
+    final_total: 438.2,
+    currency: "EUR",
+    refundable_until: "2027-02-25T09:59:00Z",
+    cancellation_policy: { refundable: true },
+    check_in: "2026-03-01",
+    check_out: "2026-03-03",
+    guest_first_name: "Ana",
+    guest_last_name: "Silva",
+    guest_email: "ana@example.com",
+    booking_id: "PROVIDER-BOOKING-ID",
+    prebook_id: "PREBOOK-ID",
+    idempotency_key: "idem-key",
+  }
+  const bookedHotel = {
+    id: "hotel-b",
+    name: "Casa do Rio",
+    address: "Rua do Rio 1",
+    nights: 2,
+    price_per_night: 219.1,
+    total_cost: 438.2,
+    source: "booking",
+  }
+  const model = build({ hotels: [makeDetail().hotels[0], bookedHotel], stayBookings: [bookingRow] })
+
+  it("prints the confirmation code and the exact paid total, never an estimate", () => {
+    expect(model.stays).toHaveLength(1) // the example stay drops out once something is booked
+    expect(model.stays[0]).toMatchObject({
+      name: "Casa do Rio",
+      booking: "Booked - confirmation 2Q8XK1",
+      facts: "2 nights  ·  €438.20 paid (exact)",
+      cancellation: "Free cancellation until 25 Feb 2027, 09:59 UTC",
+      isExample: false,
+    })
+    expect(model.stays[0]!.facts).not.toContain("est.")
+  })
+
+  it("prints no guest details or provider ids", () => {
+    const text = JSON.stringify(model)
+    for (const secret of ["Ana", "Silva", "ana@example.com", "PROVIDER-BOOKING-ID", "PREBOOK-ID", "idem-key"]) {
+      expect(text).not.toContain(secret)
+    }
+  })
+})

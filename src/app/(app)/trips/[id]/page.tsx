@@ -27,6 +27,7 @@ import { TripChat } from "@/features/trips/components/detail/trip-chat"
 import { getAiQuotaHint } from "@/features/trips/services/ai-quota"
 import { getTripBookings } from "@/features/bookings/queries/bookings"
 import { showInStaysPanel } from "@/features/bookings/services/booking-view"
+import { stayMarkerDetail } from "@/lib/bookings/booked-stay"
 import { bookingConfig } from "@/lib/config/providers"
 import { TripActionsMenu } from "@/features/trips/components/detail/trip-actions-menu"
 import { GenerateItineraryButton } from "@/features/trips/components/detail/generate-itinerary-button"
@@ -74,7 +75,7 @@ export const maxDuration = 150
 export default async function TripDetailPage({ params }: TripDetailPageProps) {
   const { id } = await params
   const [
-    { trip, days, hotels, transportation, budget, expenses, packing },
+    { trip, days, hotels, transportation, budget, expenses, packing, stayBookings },
     chatHistory,
     bookings,
   ] = await Promise.all([getTripDetail(id), getTripChatHistory(id), getTripBookings(id)])
@@ -101,7 +102,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
   // nothing on the page would ever use.
   const quoteCurrencies = [
     ...new Set(
-      [homeCurrency, ...expenses.map((e) => e.currency)].filter(
+      [homeCurrency, ...expenses.map((e) => e.currency), ...bookings.map((b) => b.currency)].filter(
         (c): c is string => Boolean(c)
       )
     ),
@@ -130,7 +131,8 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
         name: h.name,
         latitude: h.lat as number,
         longitude: h.lng as number,
-        detail: h.address ?? undefined,
+        // "Booked · <code>" for a booked stay, else the address.
+        detail: stayMarkerDetail(h, stayBookings),
       })),
     ...days.flatMap((day) => [
       ...day.activities
@@ -396,6 +398,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
                       tripId={trip.id}
                       bookings={bookings}
                       canBook={canBook}
+                      rates={rates.data}
                     />
                     <TransportPanel
                       legs={transportation}

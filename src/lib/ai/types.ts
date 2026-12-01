@@ -339,6 +339,23 @@ export interface ChatStayFacts {
   pricePerNight: number | null
   /** A placeholder for budgeting, not a real listing. */
   isExample: boolean
+  /**
+   * The reservation behind a booked stay, or null for a planned one. Only these
+   * four facts (plus the currency the total is in) reach the model: never the
+   * guest's details or any provider id.
+   */
+  booking?: ChatStayBooking | null
+}
+
+export interface ChatStayBooking {
+  status: "booked"
+  confirmationCode: string | null
+  /** Exactly what was paid, in `currency`. */
+  total: number | null
+  currency: string
+  /** Free cancellation ends at this instant (UTC ISO); null when none. */
+  refundableUntil: string | null
+  refundable: boolean
 }
 
 export interface ChatTransportFacts {

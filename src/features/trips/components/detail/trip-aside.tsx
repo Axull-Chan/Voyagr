@@ -10,9 +10,12 @@ import {
   bookingPrice,
   bookingStatusView,
   cancellationText,
+  convertedTotalNote,
   showInStaysPanel,
   storedCancellation,
 } from "@/features/bookings/services/booking-view"
+import { isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
+import { convert, type ConversionTable } from "@/services/currency-service"
 
 /**
  * Where you're staying, in three kinds that must never be confused:
@@ -20,7 +23,9 @@ import {
  *    exact price — never "est.";
  *  - a **real listing** from the plan: modelled price, marked "est.";
  *  - an **example stay** for budgeting: marked as not a real listing.
- * Bookings come first, and only the ones still held or in progress.
+ * Bookings come first, and only the ones still held or in progress. A booked
+ * stay's own `hotels` row is shown through its booking entry, not twice, and
+ * once anything is booked the example stays drop out (`staysForSummary`).
  */
 export function StaysPanel({
   hotels,
@@ -28,6 +33,7 @@ export function StaysPanel({
   tripId,
   bookings = [],
   canBook = false,
+  rates,
 }: {
   hotels: HotelRow[]
   currency: string
@@ -35,9 +41,13 @@ export function StaysPanel({
   bookings?: BookingSummary[]
   /** Hotel booking is enabled and the trip has dates. */
   canBook?: boolean
+  /** The page's rates (based on the trip currency), to label a booking priced in another currency. */
+  rates?: ConversionTable
 }) {
   const shown = bookings.filter((b) => showInStaysPanel(b.status))
-  if (hotels.length === 0 && shown.length === 0 && !canBook) return null
+  const listedByBooking = new Set(shown.map((b) => b.hotel_id).filter(Boolean))
+  const planStays = staysForSummary(hotels).filter((h) => !(isBookedStay(h) && listedByBooking.has(h.id)))
+  if (planStays.length === 0 && shown.length === 0 && !canBook) return null
 
   return (
     <section className="p-5">
@@ -48,17 +58,22 @@ export function StaysPanel({
       {shown.length > 0 && tripId ? (
         <ul className="mt-3 space-y-3" aria-label="Hotel bookings">
           {shown.map((b) => (
-            <BookingEntry key={b.id} booking={b} tripId={tripId} />
+            <BookingEntry key={b.id} booking={b} tripId={tripId} currency={currency} rates={rates} />
           ))}
         </ul>
       ) : null}
       <ul className="mt-3 space-y-3">
-        {hotels.map((hotel) => (
+        {planStays.map((hotel) => (
           <li key={hotel.id}>
             <p className="text-sm font-semibold text-foreground">{hotel.name}</p>
             {hotel.address ? (
               <p className="text-caption text-muted-foreground">{hotel.address}</p>
             ) : null}
+            {isBookedStay(hotel) ? (
+              // Its booking entry didn't load; say what it is, without a price
+              // we can't show exactly here.
+              <p className="mt-0.5 text-caption text-muted-foreground">Booked stay</p>
+            ) : (
             <p className="mt-0.5 text-data-sm text-muted-foreground">
               {[
                 hotel.nights ? `${hotel.nights} nights` : null,
@@ -72,6 +87,7 @@ export function StaysPanel({
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+            )}
             {/* A real listing carries a real name and a real location; an
                 example carries neither, and saying which is which is the
                 difference between a suggestion and a claim about a business.
@@ -102,9 +118,21 @@ export function StaysPanel({
   )
 }
 
-function BookingEntry({ booking, tripId }: { booking: BookingSummary; tripId: string }) {
+function BookingEntry({
+  booking,
+  tripId,
+  currency,
+  rates,
+}: {
+  booking: BookingSummary
+  tripId: string
+  currency: string
+  rates?: ConversionTable
+}) {
   const view = bookingStatusView(booking.status)
   const price = bookingPrice(booking)
+  const converted = rates ? convert(price.amount, booking.currency, currency, rates) : null
+  const conversion = convertedTotalNote(converted, booking.currency, currency)
   const href = `/trips/${tripId}/stays/${booking.id}`
   const linkClass =
     "focus-visible:ring-ring rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:ring-2 focus-visible:outline-none"
@@ -124,6 +152,7 @@ function BookingEntry({ booking, tripId }: { booking: BookingSummary; tripId: st
             {formatCurrency(price.amount, booking.currency)}
             {booking.confirmation_code ? ` · Confirmation ${booking.confirmation_code}` : null}
           </p>
+          {conversion ? <p className="text-caption text-muted-foreground">{conversion}</p> : null}
           <p className="text-caption text-muted-foreground">
             {cancellationText(storedCancellation(booking.cancellation_policy, booking.refundable_until)).text} ·{" "}
             <Link href={href} className={linkClass}>

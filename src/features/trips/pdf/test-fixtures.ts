@@ -112,6 +112,7 @@ export function makeDetail(overrides: Record<string, unknown> = {}): TripDetail 
       { id: "p2", category: "Documents", item: "Insurance", is_checked: false },
       { id: "p3", category: null, item: "Charger", is_checked: false },
     ],
+    stayBookings: [],
   }
   return { ...base, ...overrides } as unknown as TripDetail
 }

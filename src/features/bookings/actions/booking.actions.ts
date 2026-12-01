@@ -36,6 +36,7 @@ import {
   type SearchHotelsInput,
   type SelectRoomInput,
 } from "@/features/bookings/schemas/booking.schemas"
+import { applyBookedStay, applyCancelledStay } from "@/features/bookings/services/apply-booking"
 import type { Json, Tables, TablesUpdate } from "@/types/database.types"
 
 /**
@@ -52,8 +53,10 @@ import type { Json, Tables, TablesUpdate } from "@/types/database.types"
  * requests racing for the same booking can't both win: the second one updates
  * nothing and is told so.
  *
- * Not in this phase: turning a confirmed booking into the trip's stay, budget
- * line and expense (Phase 4), and the UI (Phase 3).
+ * Once a booking is confirmed or cancelled, `apply-booking.ts` carries that
+ * into the trip (stay, budget, expense). That step never decides the booking's
+ * own outcome: a booking that went through is booked even if updating the
+ * trip afterwards fails, which is reported and can be retried ("Add to trip").
  */
 
 type BookingRow = Tables<"hotel_bookings">
@@ -127,6 +130,25 @@ async function warnIfNotSandbox(record: BookingRecord, bookingId: string) {
 
 function revalidateTrip(tripId: string | null) {
   if (tripId) revalidatePath(`/trips/${tripId}`)
+}
+
+/** Carries a confirmed booking into its trip. Never throws: the booking is real either way. */
+async function syncBookedToTrip(userId: string, bookingId: string): Promise<boolean> {
+  try {
+    const result = await applyBookedStay(
+      { supabase: await createClient(), service: createServiceClient(), userId },
+      bookingId
+    )
+    if (!result.ok) {
+      await reportServerError(new Error(`Booked stay not fully applied: ${result.failed.join(", ")}`), {
+        context: "booking:apply-booked",
+      })
+    }
+    return result.ok
+  } catch (error) {
+    await reportServerError(error, { context: "booking:apply-booked" })
+    return false
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +403,9 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
       revalidateTrip(row.trip_id)
       return { ok: true, status: "failed", message: "The hotel didn't confirm the booking. Nothing was booked." }
     }
-    await transition(user.id, bookingId, "booking", bookedPatch(record))
+    if (await transition(user.id, bookingId, "booking", bookedPatch(record))) {
+      await syncBookedToTrip(user.id, bookingId)
+    }
     revalidateTrip(row.trip_id)
     return { ok: true, status: "booked", message: "Booked." }
   } catch (error) {
@@ -428,7 +452,10 @@ async function resolveOwnPending(cfg: EnabledBookingConfig, userId: string, book
   await warnIfNotSandbox(found, bookingId)
   if (found.status === "CONFIRMED") {
     if (from === "booking") await transition(userId, bookingId, "booking", { status: "pending_confirmation" })
-    await transition(userId, bookingId, "pending_confirmation", bookedPatch(found))
+    if (await transition(userId, bookingId, "pending_confirmation", bookedPatch(found))) {
+      await syncBookedToTrip(userId, bookingId)
+      revalidateTrip(row.trip_id)
+    }
     return { ok: true, status: "booked", message: "Booked." }
   }
   if (from === "booking") await transition(userId, bookingId, "booking", { status: "pending_confirmation" })
@@ -473,13 +500,50 @@ export async function cancelBookingAction(
     if (!/^CANCEL/.test(result.status)) {
       return { ok: false, error: "The hotel didn't confirm the cancellation. Please try again." }
     }
-    await transition(user.id, bookingId, "booked", { status: "cancelled" })
+    if (await transition(user.id, bookingId, "booked", { status: "cancelled" })) {
+      try {
+        const applied = await applyCancelledStay(
+          { supabase: await createClient(), service: createServiceClient(), userId: user.id },
+          bookingId,
+          { fee: result.cancellationFee, refund: result.refundAmount }
+        )
+        if (!applied.ok) {
+          await reportServerError(new Error(`Cancelled stay not fully applied: ${applied.failed.join(", ")}`), {
+            context: "booking:apply-cancelled",
+          })
+        }
+      } catch (error) {
+        await reportServerError(error, { context: "booking:apply-cancelled" })
+      }
+    }
     revalidateTrip(row.trip_id)
     return { ok: true, refundAmount: result.refundAmount, cancellationFee: result.cancellationFee, currency: result.currency }
   } catch (error) {
     await reportServerError(error, { context: "action:cancelBooking" })
     return { ok: false, error: "We couldn't cancel the booking. Please try again." }
   }
+}
+
+/**
+ * Re-runs "add this booking to the trip" for a confirmed booking whose stay
+ * didn't get linked (the checkout page offers it). Safe to repeat.
+ */
+export async function addBookingToTripAction(bookingId: string): Promise<Result> {
+  if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
+  const { user } = await requireUser()
+  if (!user) return { ok: false, error: "You need to be signed in." }
+  let row: BookingRow | null
+  try {
+    row = await loadOwnBooking(user.id, bookingId)
+  } catch (error) {
+    await reportServerError(error, { context: "action:addBookingToTrip:read" })
+    return { ok: false, error: "We couldn't add this booking to your trip. Please try again." }
+  }
+  if (!row || row.status !== "booked" || !row.trip_id) return { ok: false, error: "Only a confirmed booking can be added to a trip." }
+  const ok = await syncBookedToTrip(user.id, bookingId)
+  revalidateTrip(row.trip_id)
+  revalidatePath(`/trips/${row.trip_id}/stays/${bookingId}`)
+  return ok ? { ok: true } : { ok: false, error: "We couldn't add this booking to your trip. Please try again." }
 }
 
 /** Gives up on a room that was chosen but never booked. Nothing is held, so nothing to tell the provider. */

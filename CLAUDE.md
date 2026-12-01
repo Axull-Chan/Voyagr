@@ -141,7 +141,8 @@ committed before the next begins — don't skip ahead without the user's go-ahea
   database by hand, byte-identical to the file, but was missing from the
   migration history; applying the migration recorded it.
   Since then: `add_hotel_bookings` (2026-11-25, version `20261125045114`) and
-  `revoke_hotel_bookings_extra_grants` (2026-11-25) — see "Hotel booking" below.
+  `revoke_hotel_bookings_extra_grants` (2026-11-25), and `link_expenses_to_hotel_bookings`
+  (2026-12-01, version `20261201094110`) — see "Hotel booking" below.
   Before applying the first, the live `duplicate_trip` was found to differ from the
   repo **only in comments** (stripped when first applied; the 139 code lines hash
   identically), so restating it changed nothing but the intended booking rule.
@@ -2266,7 +2267,8 @@ live is a deliberate code change, not a setting.
   `curl` from the container could. Hosts: `api.liteapi.travel/v3.0` (search + rates in
   one `POST /hotels/rates` by latitude/longitude/radius with `includeHotelData`) and
   `book.liteapi.travel/v3.0` (`POST /rates/prebook`, `POST /rates/book`,
-  `GET /bookings/{id}`, `GET /bookings/?customTags=`, `PUT /bookings/{id}` = cancel).
+  `GET /bookings/{id}`, `GET /bookings/?bookingStartDate=&bookingEndDate=` (a date range
+  is required; ours is found by matching `client_reference`), `PUT /bookings/{id}` = cancel).
   Auth: `X-API-Key` (already redacted from every error by `core/http.ts`).
 - **Match on `error.code`, not the HTTP status** (provider's rule; rates can return
   HTTP 200 with `2001` = no availability). `fetchJson` now keeps it as
@@ -2274,8 +2276,9 @@ live is a deliberate code change, not a setting.
 - **Prebook and book never retry automatically** and get a 125 s timeout (provider:
   "up to about 2 minutes"); a retried book could meet our own first attempt.
 - **Idempotency:** each row's `idempotency_key` is sent as `clientReference` (a repeat
-  is refused with `4005`) *and* as a `VOYAGR_REF` custom tag, because `GET /bookings`
-  can filter by tag but not by `clientReference`. A lost or timed-out book becomes
+  is refused with `4005`) *and* as a `VOYAGR_REF` custom tag. The lookup lists bookings
+  in a date window around the row's `created_at` and matches `client_reference` exactly
+  (the live check showed the list needs a date range). A lost or timed-out book becomes
   `pending_confirmation` and is resolved by that lookup — never recorded as failed
   (`book-outcome.ts`: only clearly-refused codes like 2001/2013/400x fail a booking;
   2014 "incomplete", 5000, timeouts, 5xx and unreadable bodies are "unknown").
@@ -2331,7 +2334,68 @@ live is a deliberate code change, not a setting.
 - Stays panel (`trip-aside.tsx`): bookings first (Booked label + confirmation + exact
   price; "Continue checkout"; "Confirming"), then plan stays with their existing est./example
   labels, and "Find a hotel" when booking is on and the trip has dates.
-- A booked stay does **not** yet change the trip's stay row, budget, expense, map or chat
-  snapshot (Phase 4); the confirmation screen says so.
-- **Not yet built:** Phase 4 trip sync (booked stay row, budget line, linked pay-now
-  expense, map popup, chat snapshot, PDF/JSON export).
+
+**Phase 4 — a booking joins the trip** (`src/features/bookings/services/apply-booking.ts`,
+`src/lib/bookings/booked-stay.ts`, migration `20261128090000_link_expenses_to_hotel_bookings.sql`):
+- **On `booked`** (from `bookRoomAction`, the pending lookup, or the checkout page's
+  "Add to trip" retry): the trip gets a `hotels` row with `source = 'booking'`, linked
+  back through `hotel_bookings.hotel_id` (compare-and-set on an empty link; if linking fails
+  the new row is deleted again). Booked stays become primary and **every other stay is
+  demoted, not deleted**, so the budget counts the booking and example stays drop out of
+  summaries (`staysForSummary`: chat, PDF, Stays panel; real plan listings stay, still "est.").
+  Then `syncItineraryCosts`. A **pay-now** booking logs one expense (category `hotels`, in
+  the booking's own currency, dated the booking day, description "Hotel booking: <name>
+  (confirmation <code>)"); **pay-at-hotel logs none**.
+- **Currency:** the stay row's `total_cost`/`price_per_night` are the paid total converted
+  into the trip's currency with the Frankfurter service; the exact paid total stays on the
+  booking and is what every surface prints. Stays panel adds "≈ €X in the trip's currency, at
+  today's rate" when the currencies differ (`convertedTotalNote`). With no rate the stay's
+  cost is null and `budgetLineUpdates` keeps the stored accommodation line, rather than
+  dropping it to zero.
+- **On `cancelled`:** the booked stay row is deleted (the booking row keeps the history; the
+  delete is filtered on `source = 'booking'` so a planned stay can't be removed); with
+  nothing else booked, one planned stay is primary again (current primary, else earliest
+  real listing, else earliest); the linked expense becomes the cancellation fee, is deleted
+  on no fee / full refund, or is kept and labelled "cancelled; refund not confirmed" when the
+  provider gave neither; then `syncItineraryCosts`.
+- **Writes:** `hotels`/`expenses` through the traveller's own client (RLS); only the
+  `hotel_id` link uses the service role. Never throws: the booking is real either way, and a
+  failed step is reported (`booking:apply-booked` / `booking:apply-cancelled`). The checkout
+  page shows "Add to trip" when a booked booking has no linked stay.
+- **The migration** (applied live 2026-12-01 as version `20261201094110`):
+  `expenses.hotel_booking_id` (nullable,
+  `on delete set null`, unique where not null, so one expense per booking even under a
+  race), plus a SECURITY INVOKER trigger: a link may only name a booking on the same trip
+  (checked under the caller's RLS, so only their own) and may be cleared but never
+  re-pointed. Verified from the catalog afterwards: nullable uuid, FK `on delete set null`,
+  the partial unique index, the trigger enabled, the guard SECURITY INVOKER with
+  `search_path=public`, RLS still on with the four existing own-row policies, 0 linked rows.
+  Security advisors identical before and after (the same five long-standing findings).
+- **Everywhere else:** `tripStartPoint` prefers a located booked stay; the map popup says
+  "Booked · <code>" (`stayMarkerDetail`); the chat snapshot gives a booked stay
+  `booking: {status, confirmationCode, total, currency, refundableUntil, refundable}` and
+  prints it as "BOOKED reservation · confirmation … · paid exactly … · <terms>" (other stays
+  say "planned, not booked"); the grounding rules say a stay is booked only if marked so,
+  and that the assistant cannot book, change or cancel a reservation or imply it did, and
+  points to "Find a hotel" / the booking's Details page in the Stays panel. The capability
+  guide no longer says "Voyagr does not book anything". PDF: "Booked - confirmation …", the
+  exact paid total "(exact)", never "est.", and the cancellation terms. JSON export: a
+  `booking` object on the booked stay with the same facts plus check-in/out; the expense's
+  `hotel_booking_id` is dropped.
+- **PII:** trip-wide reads of `hotel_bookings` (trip detail, chat) select only
+  `STAY_BOOKING_COLUMNS` (no guest name/email, no provider booking/prebook/rate/hotel id, no
+  idempotency key), and the chat, PDF and JSON builders are whitelists on top. Tests pass them
+  wider, PII-laden rows to prove none of it comes through.
+- **Tested:** unit tests (pure rules plus the orchestration against an in-memory fake
+  client: idempotency, pay-at-hotel, conversion, unlink rollback, ownership, cancel fee/
+  refund cases, never deleting a planned stay); 18 TypeScript mutations all caught (one
+  slipped first — the app-side "expense already logged" check was masked by the fake's unique
+  index — and a test pinning it was added). Migration on a throwaway local Postgres 16:
+  22 role-based scenarios including the full stay flow through the real Phase 1 triggers;
+  5 SQL mutations all caught (two slipped first because the scenarios were too weak, and they
+  were strengthened).
+- **Not verified:** any of it against the live database or a real sandbox booking end to
+  end; the Stays panel, map popup, checkout "Add to trip" and the PDF layout with a real
+  booked stay in a browser; a partial booking (fewer nights than the trip) still demotes the
+  whole-trip plan stay, so the budget then counts only the booked nights. Re-running "Add to
+  trip" after the traveller deleted the logged expense logs it again.
