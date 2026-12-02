@@ -2453,7 +2453,7 @@ Live payment and live keys are **Phase 6**, gated on the user's explicit go-ahea
 - **Scheduling** is `supabase/setup/booking-maintenance-cron.sql`, deliberately **not a
   migration** (it names the production URL; a branch or local reset must never call
   production): enables `pg_cron` + `pg_net` and schedules `voyagr-booking-maintenance`
-  every 10 minutes, reading the bearer token from Vault (`voyagr_cron_secret`). The user
+  every 10 minutes, reading the bearer token from Vault (`CRON_SECRET`, the same name as the Vercel variable; saved 2026-12-02). The user
   creates the Vault secret and the Vercel `CRON_SECRET` (sensitive, Production) themselves;
   the file's header has the steps and the queries to inspect runs. The response body and
   log line carry counts only.

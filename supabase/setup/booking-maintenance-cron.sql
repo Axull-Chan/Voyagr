@@ -11,7 +11,7 @@
 --  2. Save it on Vercel as CRON_SECRET (sensitive, Production) and redeploy.
 --  3. Save the SAME value in Supabase Vault, in the SQL editor yourself, so it
 --     never passes through anyone else's hands:
---       select vault.create_secret('<the secret>', 'voyagr_cron_secret',
+--       select vault.create_secret('<the secret>', 'CRON_SECRET',
 --                                  'Bearer token for /api/cron/bookings');
 --
 -- To stop it:        select cron.unschedule('voyagr-booking-maintenance');
@@ -36,7 +36,7 @@ select cron.schedule(
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || (
-        select decrypted_secret from vault.decrypted_secrets where name = 'voyagr_cron_secret'
+        select decrypted_secret from vault.decrypted_secrets where name = 'CRON_SECRET'
       )
     ),
     body := '{}'::jsonb,
