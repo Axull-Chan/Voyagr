@@ -67,6 +67,7 @@ export type CheckoutBooking = Pick<
   | "guest_first_name"
   | "guest_last_name"
   | "guest_email"
+  | "created_at"
 >
 
 export async function getCheckoutBooking(tripId: string, bookingId: string): Promise<CheckoutBooking | null> {
@@ -74,7 +75,7 @@ export async function getCheckoutBooking(tripId: string, bookingId: string): Pro
   const { data } = await supabase
     .from("hotel_bookings")
     .select(
-      "id, trip_id, hotel_id, payment_timing, status, hotel_name, address, room_name, board_type, check_in, check_out, adults, children, currency, quoted_total, prebook_total, final_total, price_change_accepted_at, confirmation_code, refundable_until, cancellation_policy, failure_message, guest_first_name, guest_last_name, guest_email"
+      "id, trip_id, hotel_id, payment_timing, status, hotel_name, address, room_name, board_type, check_in, check_out, adults, children, currency, quoted_total, prebook_total, final_total, price_change_accepted_at, confirmation_code, refundable_until, cancellation_policy, failure_message, guest_first_name, guest_last_name, guest_email, created_at"
     )
     .eq("id", bookingId)
     .eq("trip_id", tripId)

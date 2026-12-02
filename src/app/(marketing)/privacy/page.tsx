@@ -10,7 +10,7 @@ import {
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description:
-    "What Voyagr stores about you, which outside services see your trip details, and how to have your data removed.",
+    "What Voyagr stores about you, which outside services see your trip and booking details, how long booking details are kept, and how to have your data removed.",
 }
 
 export default function PrivacyPage() {
@@ -18,7 +18,7 @@ export default function PrivacyPage() {
     <LegalPage
       title="Privacy Policy"
       summary="Voyagr is a portfolio project, not a company. This page says plainly what the app stores, who else sees it, and how to get it removed."
-      updated="18 November 2026"
+      updated="1 December 2026"
     >
       <LegalSection id="who" heading="Who runs this">
         <p>
@@ -65,6 +65,15 @@ export default function PrivacyPage() {
             including the edits it proposed and whether you applied them.
           </li>
           <li>
+            <strong>Hotel bookings.</strong> If you book a stay, the app
+            keeps a record of it: the hotel, room, dates, number of guests,
+            price, cancellation terms, the booking&rsquo;s status and its
+            confirmation code, plus the lead guest&rsquo;s first name, last
+            name and email address as typed into the booking form. A phone
+            number, if you give one, is passed to the booking provider and
+            not stored. Card details never reach the app.
+          </li>
+          <li>
             <strong>Usage counters.</strong> Each trip generation and each
             assistant message is recorded with your account id and a
             timestamp so the daily limits can be enforced. Those rows are
@@ -83,8 +92,11 @@ export default function PrivacyPage() {
           </li>
         </ul>
         <p>
-          Your name and email are not sent to any of the outside services
-          listed below.
+          Your account&rsquo;s name and email are not sent to any of the
+          outside services listed below. The guest details you type into a
+          hotel booking form are different: they are sent to the booking
+          provider, as described below, because a booking can&rsquo;t be made
+          without them.
         </p>
       </LegalSection>
 
@@ -100,8 +112,9 @@ export default function PrivacyPage() {
             <strong>Interface preferences.</strong> A <code>sidebar_state</code>{" "}
             cookie remembers whether the dashboard sidebar is open, and your
             browser&rsquo;s local storage holds your light or dark theme
-            choice and an unfinished trip-wizard draft so a reload does not
-            lose it. None of these identify you and none leave your browser
+            choice, an unfinished trip-wizard draft so a reload does not
+            lose it, and the guest nationality you last chose in a hotel
+            search. None of these identify you and none leave your browser
             except the sidebar cookie, which is sent back to this site.
           </li>
         </ul>
@@ -117,10 +130,11 @@ export default function PrivacyPage() {
 
       <LegalSection id="third-parties" heading="Who else sees your data">
         <p>
-          Making an itinerary means sending parts of your trip to outside
-          services. Requests to them are made by the app&rsquo;s server, so
-          they see the server&rsquo;s address rather than yours, with the
-          one exception of map tiles noted below.
+          Making an itinerary, and booking a stay, means sending parts of
+          your trip to outside services. Requests to them are made by the
+          app&rsquo;s server, so they see the server&rsquo;s address rather
+          than yours, with the two exceptions of map tiles and hotel photos
+          noted below.
         </p>
         <ul>
           <li>
@@ -162,6 +176,26 @@ export default function PrivacyPage() {
             with a credit to its photographer.
           </li>
           <li>
+            <strong>LiteAPI (Nuit&eacute;e Connect)</strong> supplies hotel
+            rooms and prices and makes, looks up and cancels bookings. A
+            hotel search sends the trip&rsquo;s location, your dates, the
+            number of adults, children&rsquo;s ages and the lead
+            guest&rsquo;s nationality. Booking sends the lead guest&rsquo;s
+            first and last name, email address and, if given, phone number.
+            For a real booking the provider passes these to the hotel, which
+            needs them to hold the room. Nuit&eacute;e&rsquo;s documentation
+            describes it as processing this data on the app&rsquo;s behalf,
+            under EU data-protection law (Ireland).{" "}
+            <strong>At the moment bookings run in the provider&rsquo;s test
+            mode:</strong> nothing is charged and no card is involved.
+          </li>
+          <li>
+            <strong>Hotel photos</strong> in search results are loaded by
+            your browser straight from the booking provider&rsquo;s image
+            host (currently <code>static.cupid.travel</code>), which sees
+            your IP address and which photos you viewed.
+          </li>
+          <li>
             <strong>OpenFreeMap</strong> supplies the map tiles. Your browser
             loads them directly, so OpenFreeMap sees your IP address and the
             part of the map you are viewing.
@@ -199,14 +233,33 @@ export default function PrivacyPage() {
           also download a trip as a file from the trip menu.
         </p>
         <p>
+          Hotel bookings are the exception. A booking is a record of a
+          reservation, so it is kept when you delete the trip it was made
+          for. The lead guest&rsquo;s name and email are cleared
+          automatically 30 days after check-out, or 30 days after a booking
+          was cancelled or failed. The rest of the record (hotel, dates,
+          price, status and confirmation code) is kept with your account. A
+          trip can&rsquo;t be deleted while it has a booking that is
+          confirmed or still being confirmed and its check-out date
+          hasn&rsquo;t passed. Cancel a confirmed booking first, from its
+          page in the trip&rsquo;s &ldquo;Where you&rsquo;re staying&rdquo;
+          panel (that cancels it with the provider too); a booking still
+          being confirmed has to settle first, which the app keeps checking
+          on its own.
+        </p>
+        <p>
           There is no self-service button yet to delete a whole account. To
           have your account and everything linked to it removed, open an
           issue on the project&rsquo;s{" "}
           <LegalLink href={PROJECT_ISSUES_URL}>GitHub repository</LegalLink>{" "}
           asking for deletion, without posting private details; the owner
-          will say there how to confirm the account is yours. Removing an
-          account removes its profile, trips and everything stored under
-          them. Copies already sent to the services above, and any backups
+          will say there how to confirm the account is yours. Before asking,
+          cancel any upcoming hotel booking, and let any still being
+          confirmed settle: an account can&rsquo;t be removed while one is
+          active, because
+          removing it would lose the only record of a reservation the hotel
+          still holds. Removing an account removes its profile, trips,
+          booking records and everything stored under them. Copies already sent to the services above, and any backups
           Supabase keeps, are outside the app&rsquo;s control.
         </p>
       </LegalSection>

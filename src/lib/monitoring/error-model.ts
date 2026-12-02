@@ -39,8 +39,10 @@ const MAX_MESSAGE = 500
 const MAX_STACK = 4000
 const MAX_CAUSE = 200
 
+/** Scrubs, then cuts: cutting first could leave half an address the pattern no longer matches. */
 function clip(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max) : text
+  const clean = scrubEmails(text)
+  return clean.length > max ? clean.slice(0, max) : clean
 }
 
 function safeJson(value: unknown): string {
@@ -57,6 +59,46 @@ function digestOf(error: unknown): string | null {
     return typeof digest === "string" ? digest : null
   }
   return null
+}
+
+/**
+ * Email addresses anywhere in an error's text become "[email]". A last line of
+ * defence for every report, server and browser alike: the booking code already
+ * redacts the guest's own details, but a database or provider error can quote a
+ * row back, and an address is personal data that has no business in a log.
+ */
+const LOCAL_CHAR = /[A-Za-z0-9._%+-]/
+const DOMAIN_CHAR = /[A-Za-z0-9.-]/
+
+/**
+ * Linear on purpose: a regex like `[...]+@...` backtracks quadratically over a
+ * long run of word characters with no "@" in it, and error text can be huge.
+ * This only looks around each "@" there actually is.
+ */
+export function scrubEmails(text: string): string {
+  if (!text.includes("@")) return text
+  let out = ""
+  let copied = 0
+  let at = text.indexOf("@")
+  let floor = 0
+  while (at !== -1) {
+    // Never scan back past the previous "@", so many "@"s stay linear too.
+    let start = at
+    while (start > Math.max(copied, floor) && LOCAL_CHAR.test(text.charAt(start - 1))) start -= 1
+    let end = at + 1
+    while (end < text.length && DOMAIN_CHAR.test(text.charAt(end))) end += 1
+    // Trailing dots belong to the sentence, not the address.
+    while (end > at + 1 && text.charAt(end - 1) === ".") end -= 1
+    const domain = text.slice(at + 1, end)
+    const isEmail = start < at && /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(domain)
+    if (isEmail) {
+      out += text.slice(copied, start) + "[email]"
+      copied = end
+    }
+    floor = at + 1
+    at = text.indexOf("@", Math.max(at + 1, copied))
+  }
+  return out + text.slice(copied)
 }
 
 /**

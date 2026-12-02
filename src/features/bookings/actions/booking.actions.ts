@@ -4,15 +4,12 @@ import { revalidatePath } from "next/cache"
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { reportServerError } from "@/lib/monitoring/report-server"
 import { bookingConfig } from "@/lib/config/providers"
 import {
   book,
   cancelBooking,
-  findBookingByReference,
   prebook,
   searchRates,
-  type BookingRecord,
   type EnabledBookingConfig,
   type HotelResult,
 } from "@/integrations/liteapi/client"
@@ -36,7 +33,9 @@ import {
   type SearchHotelsInput,
   type SelectRoomInput,
 } from "@/features/bookings/schemas/booking.schemas"
-import { applyBookedStay, applyCancelledStay } from "@/features/bookings/services/apply-booking"
+import { applyCancelledStay } from "@/features/bookings/services/apply-booking"
+import * as lifecycle from "@/features/bookings/services/booking-lifecycle"
+import { reportBookingError } from "@/features/bookings/services/report-booking"
 import type { Json, Tables, TablesUpdate } from "@/types/database.types"
 
 /**
@@ -78,77 +77,20 @@ function enabledConfig(): EnabledBookingConfig | null {
   return cfg.enabled ? cfg : null
 }
 
-async function loadOwnBooking(userId: string, bookingId: string): Promise<BookingRow | null> {
-  const { data, error } = await createServiceClient()
-    .from("hotel_bookings")
-    .select("*")
-    .eq("id", bookingId)
-    .eq("user_id", userId)
-    .maybeSingle()
-  if (error) throw error
-  return data
-}
+// Thin bindings of the shared, session-free lifecycle helpers to the
+// service-role client (see booking-lifecycle.ts).
+const loadOwnBooking = (userId: string, bookingId: string) => lifecycle.loadOwnBooking(createServiceClient(), userId, bookingId)
 
-/** Compare-and-set: changes the row only if it is still in `from`. True when it did. */
-async function transition(
-  userId: string,
-  bookingId: string,
-  from: BookingStatus,
-  patch: TablesUpdate<"hotel_bookings">
-): Promise<boolean> {
-  const { data, error } = await createServiceClient()
-    .from("hotel_bookings")
-    .update(patch)
-    .eq("id", bookingId)
-    .eq("user_id", userId)
-    .eq("status", from)
-    .select("id")
-  if (error) throw error
-  return (data ?? []).length === 1
-}
-
-function bookedPatch(record: BookingRecord): TablesUpdate<"hotel_bookings"> {
-  return {
-    status: "booked",
-    booking_id: record.bookingId,
-    confirmation_code: record.hotelConfirmationCode,
-    final_total: record.total,
-    refundable_until: record.cancellation.freeUntil,
-    cancellation_policy: record.cancellation as unknown as Json,
-  }
-}
-
-/** A live booking in sandbox mode would mean the key check failed somewhere. Never silent. */
-async function warnIfNotSandbox(record: BookingRecord, bookingId: string) {
-  if (record.sandbox === false) {
-    await reportServerError(
-      new Error(`LiteAPI returned a NON-sandbox booking ${record.bookingId} (row ${bookingId}) in sandbox mode`),
-      { context: "booking:not-sandbox" }
-    )
-  }
-}
+const transition = (userId: string, bookingId: string, from: BookingStatus, patch: TablesUpdate<"hotel_bookings">) =>
+  lifecycle.transition(createServiceClient(), userId, bookingId, from, patch)
 
 function revalidateTrip(tripId: string | null) {
   if (tripId) revalidatePath(`/trips/${tripId}`)
 }
 
-/** Carries a confirmed booking into its trip. Never throws: the booking is real either way. */
-async function syncBookedToTrip(userId: string, bookingId: string): Promise<boolean> {
-  try {
-    const result = await applyBookedStay(
-      { supabase: await createClient(), service: createServiceClient(), userId },
-      bookingId
-    )
-    if (!result.ok) {
-      await reportServerError(new Error(`Booked stay not fully applied: ${result.failed.join(", ")}`), {
-        context: "booking:apply-booked",
-      })
-    }
-    return result.ok
-  } catch (error) {
-    await reportServerError(error, { context: "booking:apply-booked" })
-    return false
-  }
+/** Carries a confirmed booking into its trip, with the traveller's own client. Never throws. */
+async function syncBookedToTrip(userId: string, bookingId: string, row?: BookingRow | null): Promise<boolean> {
+  return lifecycle.syncBookedToTrip({ supabase: await createClient(), service: createServiceClient() }, userId, bookingId, row)
 }
 
 // ---------------------------------------------------------------------------
@@ -198,7 +140,7 @@ export async function searchHotelsAction(input: SearchHotelsInput): Promise<Resu
     })
     return { ok: true, hotels, currency: trip.currency }
   } catch (error) {
-    await reportServerError(error, { context: "action:searchHotels" })
+    await reportBookingError(error, "search")
     return { ok: false, error: "We couldn't search for hotels right now. Please try again." }
   }
 }
@@ -247,7 +189,7 @@ export async function selectRoomAction(input: SelectRoomInput): Promise<Result<{
     .select("id")
     .single()
   if (error || !data) {
-    await reportServerError(error, { context: "action:selectRoom" })
+    await reportBookingError(error, "select", { alsoRedact: [v.offerId, v.hotel.providerHotelId] })
     return { ok: false, error: "We couldn't hold that choice. Please try again." }
   }
   return { ok: true, bookingId: data.id }
@@ -290,7 +232,7 @@ export async function prebookRoomAction(
           failure_message: failure.message,
         })
       }
-      await reportServerError(error, { context: "action:prebookRoom", severity: "warning" })
+      await reportBookingError(error, "prebook", { row })
       return { ok: false, error: failure.message }
     }
 
@@ -323,7 +265,7 @@ export async function prebookRoomAction(
       boardChanged: result.boardChanged,
     }
   } catch (error) {
-    await reportServerError(error, { context: "action:prebookRoom" })
+    await reportBookingError(error, "prebook", { severity: "error", qualifier: "internal" })
     return { ok: false, error: "We couldn't check that room. Please try again." }
   }
 }
@@ -336,7 +278,7 @@ export async function acceptPriceChangeAction(bookingId: string): Promise<Result
     const ok = await transition(user.id, bookingId, "prebooked", { price_change_accepted_at: new Date().toISOString() })
     return ok ? { ok: true } : { ok: false, error: "This price check is no longer current. Check the room again." }
   } catch (error) {
-    await reportServerError(error, { context: "action:acceptPriceChange" })
+    await reportBookingError(error, "accept-price")
     return { ok: false, error: "We couldn't save that. Please try again." }
   }
 }
@@ -360,7 +302,7 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
   try {
     row = await loadOwnBooking(user.id, bookingId)
   } catch (error) {
-    await reportServerError(error, { context: "action:bookRoom:read" })
+    await reportBookingError(error, "book", { severity: "error", qualifier: "read" })
     return { ok: false, error: "We couldn't start the booking. Please try again." }
   }
   if (!row) return { ok: false, error: "That booking couldn't be found." }
@@ -393,7 +335,7 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
       clientReference: row.idempotency_key,
       holder: { ...guest, phone: guest.phone ?? null },
     })
-    await warnIfNotSandbox(record, bookingId)
+    await lifecycle.warnIfNotSandbox(cfg, record, row)
     if (record.status !== "CONFIRMED") {
       await transition(user.id, bookingId, "booking", {
         status: "failed",
@@ -403,14 +345,18 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
       revalidateTrip(row.trip_id)
       return { ok: true, status: "failed", message: "The hotel didn't confirm the booking. Nothing was booked." }
     }
-    if (await transition(user.id, bookingId, "booking", bookedPatch(record))) {
-      await syncBookedToTrip(user.id, bookingId)
+    if (await transition(user.id, bookingId, "booking", lifecycle.bookedPatch(record))) {
+      await syncBookedToTrip(user.id, bookingId, row)
     }
     revalidateTrip(row.trip_id)
     return { ok: true, status: "booked", message: "Booked." }
   } catch (error) {
     const failure = classifyBookFailure(error)
-    await reportServerError(error, { context: `action:bookRoom:${failure.outcome.kind}`, severity: "warning" })
+    await reportBookingError(error, "book", {
+      row,
+      alsoRedact: [guest.firstName, guest.lastName, guest.email, guest.phone],
+      qualifier: failure.outcome.kind,
+    })
 
     if (failure.outcome.kind === "declined") {
       await transition(user.id, bookingId, "booking", {
@@ -431,40 +377,28 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
   }
 }
 
+const STILL_CONFIRMING = "We're still confirming this booking with the hotel. Check back shortly."
+
 /** Looks a pending booking up by our reference and settles it if the provider knows. */
 async function resolveOwnPending(cfg: EnabledBookingConfig, userId: string, bookingId: string): Promise<BookRoomResult> {
-  const row = await loadOwnBooking(userId, bookingId)
-  if (!row) return { ok: false, error: "That booking couldn't be found." }
-  if (row.status !== "pending_confirmation" && row.status !== "booking") {
-    return { ok: true, status: row.status as BookingStatus, message: "Nothing to check." }
+  const outcome = await lifecycle.settlePendingBooking(
+    { service: createServiceClient(), supabase: await createClient(), cfg },
+    userId,
+    bookingId
+  )
+  const row = await loadOwnBooking(userId, bookingId).catch(() => null)
+  if (outcome.kind !== "unknown") revalidateTrip(row?.trip_id ?? null)
+  switch (outcome.kind) {
+    case "booked":
+      return { ok: true, status: "booked", message: "Booked." }
+    case "failed":
+      return { ok: true, status: "failed", message: "This booking wasn't confirmed. Nothing is held." }
+    case "unknown":
+      return { ok: true, status: (row?.status ?? "pending_confirmation") as BookingStatus, message: STILL_CONFIRMING }
+    case "skipped":
+      if (!row) return { ok: false, error: "That booking couldn't be found." }
+      return { ok: true, status: row.status as BookingStatus, message: row.status === "booked" ? "Booked." : "Nothing to check." }
   }
-  const from = row.status as "pending_confirmation" | "booking"
-  let found: BookingRecord | null
-  try {
-    found = await findBookingByReference(cfg, row.idempotency_key, new Date(row.created_at))
-  } catch (error) {
-    await reportServerError(error, { context: "action:resolveBooking", severity: "warning" })
-    return { ok: true, status: from, message: "We're still confirming this booking with the hotel. Check back shortly." }
-  }
-  if (!found) {
-    return { ok: true, status: from, message: "We're still confirming this booking with the hotel. Check back shortly." }
-  }
-  await warnIfNotSandbox(found, bookingId)
-  if (found.status === "CONFIRMED") {
-    if (from === "booking") await transition(userId, bookingId, "booking", { status: "pending_confirmation" })
-    if (await transition(userId, bookingId, "pending_confirmation", bookedPatch(found))) {
-      await syncBookedToTrip(userId, bookingId)
-      revalidateTrip(row.trip_id)
-    }
-    return { ok: true, status: "booked", message: "Booked." }
-  }
-  if (from === "booking") await transition(userId, bookingId, "booking", { status: "pending_confirmation" })
-  await transition(userId, bookingId, "pending_confirmation", {
-    status: "failed",
-    failure_code: `status_${found.status}`.slice(0, 40),
-    failure_message: "The provider reports this booking as not confirmed.",
-  })
-  return { ok: true, status: "failed", message: "This booking wasn't confirmed. Nothing is held." }
 }
 
 export async function resolvePendingBookingAction(bookingId: string): Promise<BookRoomResult> {
@@ -476,7 +410,7 @@ export async function resolvePendingBookingAction(bookingId: string): Promise<Bo
   try {
     return await resolveOwnPending(cfg, user.id, bookingId)
   } catch (error) {
-    await reportServerError(error, { context: "action:resolvePendingBooking" })
+    await reportBookingError(error, "resolve", { severity: "error", qualifier: "internal" })
     return { ok: false, error: "We couldn't check this booking. Please try again." }
   }
 }
@@ -508,18 +442,18 @@ export async function cancelBookingAction(
           { fee: result.cancellationFee, refund: result.refundAmount }
         )
         if (!applied.ok) {
-          await reportServerError(new Error(`Cancelled stay not fully applied: ${applied.failed.join(", ")}`), {
-            context: "booking:apply-cancelled",
+          await reportBookingError(new Error(`Cancelled stay not fully applied: ${applied.failed.join(", ")}`), "apply-cancelled", {
+            row,
           })
         }
       } catch (error) {
-        await reportServerError(error, { context: "booking:apply-cancelled" })
+        await reportBookingError(error, "apply-cancelled", { row })
       }
     }
     revalidateTrip(row.trip_id)
     return { ok: true, refundAmount: result.refundAmount, cancellationFee: result.cancellationFee, currency: result.currency }
   } catch (error) {
-    await reportServerError(error, { context: "action:cancelBooking" })
+    await reportBookingError(error, "cancel")
     return { ok: false, error: "We couldn't cancel the booking. Please try again." }
   }
 }
@@ -536,11 +470,11 @@ export async function addBookingToTripAction(bookingId: string): Promise<Result>
   try {
     row = await loadOwnBooking(user.id, bookingId)
   } catch (error) {
-    await reportServerError(error, { context: "action:addBookingToTrip:read" })
+    await reportBookingError(error, "add-to-trip", { qualifier: "read" })
     return { ok: false, error: "We couldn't add this booking to your trip. Please try again." }
   }
   if (!row || row.status !== "booked" || !row.trip_id) return { ok: false, error: "Only a confirmed booking can be added to a trip." }
-  const ok = await syncBookedToTrip(user.id, bookingId)
+  const ok = await syncBookedToTrip(user.id, bookingId, row)
   revalidateTrip(row.trip_id)
   revalidatePath(`/trips/${row.trip_id}/stays/${bookingId}`)
   return ok ? { ok: true } : { ok: false, error: "We couldn't add this booking to your trip. Please try again." }
@@ -557,7 +491,7 @@ export async function discardSelectionAction(bookingId: string): Promise<Result>
       (await transition(user.id, bookingId, "prebooked", { status: "cancelled" }))
     return done ? { ok: true } : { ok: false, error: "This booking can't be discarded any more." }
   } catch (error) {
-    await reportServerError(error, { context: "action:discardSelection" })
+    await reportBookingError(error, "discard")
     return { ok: false, error: "We couldn't discard that. Please try again." }
   }
 }

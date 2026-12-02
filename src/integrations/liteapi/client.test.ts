@@ -213,6 +213,15 @@ describe("book", () => {
     expect(error).toMatchObject({ providerCode: "4005" })
     expect(visible(error)).not.toContain(KEY)
   })
+  it("never carries the guest or our reference into an error, even when the provider echoes them", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ error: { code: 4002, message: `holder ANA SILVA <ana@example.com> invalid for ref ${req.clientReference}` } }, 400)
+    )
+    const error = await book(cfg, { ...req, holder: { ...req.holder, phone: "+351912345678" } }).catch((e: unknown) => e)
+    const text = visible(error)
+    for (const value of ["Ana", "ANA", "Silva", "SILVA", "ana@example.com", req.clientReference]) expect(text).not.toContain(value)
+    expect(text).toContain("[redacted]")
+  })
 })
 
 describe("lookups and cancel", () => {

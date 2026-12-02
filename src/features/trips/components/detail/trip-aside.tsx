@@ -13,6 +13,7 @@ import {
   convertedTotalNote,
   showInStaysPanel,
   storedCancellation,
+  unconfirmedNotice,
 } from "@/features/bookings/services/booking-view"
 import { isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
 import { convert, type ConversionTable } from "@/services/currency-service"
@@ -169,7 +170,7 @@ function BookingEntry({
         </p>
       ) : (
         <p className="mt-0.5 text-caption text-notice-foreground">
-          {view.label}: we&apos;re confirming this with the hotel ·{" "}
+          {unconfirmedNotice(booking)?.short ?? `${view.label}: we're confirming this with the hotel`} ·{" "}
           <Link href={href} className={linkClass}>
             Check status
           </Link>

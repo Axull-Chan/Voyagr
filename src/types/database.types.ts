@@ -308,6 +308,7 @@ export type Database = {
           confirmation_code: string | null
           created_at: string
           currency: string
+          escalated_at: string | null
           failure_code: string | null
           failure_message: string | null
           final_total: number | null
@@ -319,9 +320,11 @@ export type Database = {
           id: string
           idempotency_key: string
           lat: number | null
+          last_rechecked_at: string | null
           lng: number | null
           mode: string
           payment_timing: string
+          pii_cleared_at: string | null
           prebook_expires_at: string | null
           prebook_id: string | null
           prebook_total: number | null
@@ -330,6 +333,7 @@ export type Database = {
           provider_hotel_id: string
           quoted_total: number
           rate_id: string | null
+          recheck_attempts: number
           refundable_until: string | null
           room_name: string | null
           status: string
@@ -351,6 +355,7 @@ export type Database = {
           confirmation_code?: string | null
           created_at?: string
           currency: string
+          escalated_at?: string | null
           failure_code?: string | null
           failure_message?: string | null
           final_total?: number | null
@@ -362,9 +367,11 @@ export type Database = {
           id?: string
           idempotency_key?: string
           lat?: number | null
+          last_rechecked_at?: string | null
           lng?: number | null
           mode: string
           payment_timing?: string
+          pii_cleared_at?: string | null
           prebook_expires_at?: string | null
           prebook_id?: string | null
           prebook_total?: number | null
@@ -373,6 +380,7 @@ export type Database = {
           provider_hotel_id: string
           quoted_total: number
           rate_id?: string | null
+          recheck_attempts?: number
           refundable_until?: string | null
           room_name?: string | null
           status?: string
@@ -394,6 +402,7 @@ export type Database = {
           confirmation_code?: string | null
           created_at?: string
           currency?: string
+          escalated_at?: string | null
           failure_code?: string | null
           failure_message?: string | null
           final_total?: number | null
@@ -405,9 +414,11 @@ export type Database = {
           id?: string
           idempotency_key?: string
           lat?: number | null
+          last_rechecked_at?: string | null
           lng?: number | null
           mode?: string
           payment_timing?: string
+          pii_cleared_at?: string | null
           prebook_expires_at?: string | null
           prebook_id?: string | null
           prebook_total?: number | null
@@ -416,6 +427,7 @@ export type Database = {
           provider_hotel_id?: string
           quoted_total?: number
           rate_id?: string | null
+          recheck_attempts?: number
           refundable_until?: string | null
           room_name?: string | null
           status?: string

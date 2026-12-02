@@ -37,6 +37,7 @@ import {
   priceChangeText,
   storedCancellation,
   totalText,
+  unconfirmedNotice,
   type StatusTone,
 } from "@/features/bookings/services/booking-view"
 import type { CheckoutBooking } from "@/features/bookings/queries/bookings"
@@ -62,6 +63,8 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
   const [message, setMessage] = useState<string | null>(null)
 
   const view = bookingStatusView(booking.status)
+  // Computed at render: the page is server-rendered fresh on every visit and refresh.
+  const overdue = unconfirmedNotice(booking)
   const nights = nightsBetween(booking.check_in, booking.check_out)
   const quoted = Number(booking.quoted_total)
   const checked = booking.prebook_total === null ? null : Number(booking.prebook_total)
@@ -155,9 +158,15 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
 
         {booking.status === "booking" || booking.status === "pending_confirmation" ? (
           <div className="space-y-3">
-            <p className="text-muted-foreground text-sm">
-              Don&apos;t book this room again elsewhere yet: the booking may already have gone through.
-            </p>
+            {overdue ? (
+              <p role="status" className="border-notice-border bg-notice text-notice-foreground rounded-sm border px-3 py-2 text-sm">
+                {overdue.long}
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-sm">
+                Don&apos;t book this room again elsewhere yet: the booking may already have gone through.
+              </p>
+            )}
             <Button size="lg" variant="outline" disabled={pending} onClick={() => run("Checking…", () => resolvePendingBookingAction(booking.id))}>
               {busyLabel ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}
               {busyLabel ?? "Check status"}
