@@ -10,7 +10,7 @@ import {
 export const metadata: Metadata = {
   title: "Terms of Use",
   description:
-    "The ground rules for using Voyagr, a portfolio project: AI itineraries can be wrong, third-party data is provided as is, and there is no warranty.",
+    "The ground rules for using Voyagr, a portfolio project: AI itineraries can be wrong, hotel booking runs in test mode, third-party data is provided as is, and there is no warranty.",
 }
 
 export default function TermsPage() {
@@ -18,7 +18,7 @@ export default function TermsPage() {
     <LegalPage
       title="Terms of Use"
       summary="Short and plain. Voyagr is a demonstration project, and using it means accepting that it comes as it is."
-      updated="18 November 2026"
+      updated="1 December 2026"
     >
       <LegalSection id="what" heading="What Voyagr is">
         <p>
@@ -28,7 +28,9 @@ export default function TermsPage() {
           built by one person, not a commercial service. It may change,
           break or disappear at any time. Voyagr is free: the paid plans on
           the landing page are marked as coming soon, the app has no payment
-          system, and nothing is ever charged.
+          system, and nothing is ever charged. Hotel booking currently runs
+          in test mode; see{" "}
+          <LegalLink href="#bookings">Hotel bookings</LegalLink> below.
         </p>
       </LegalSection>
 
@@ -46,6 +48,62 @@ export default function TermsPage() {
           (visas, entry rules, health requirements, safety advice, bookings,
           opening times and costs) with official or first-hand sources. You
           are responsible for your own travel decisions.
+        </p>
+      </LegalSection>
+
+      <LegalSection id="bookings" heading="Hotel bookings">
+        <p>
+          You can search for hotel rooms near a trip and book one from the
+          trip&rsquo;s &ldquo;Where you&rsquo;re staying&rdquo; panel. Rooms,
+          prices and bookings come from LiteAPI (Nuit&eacute;e Connect), a
+          hotel-booking provider. Voyagr is not a hotel or a travel agent: it
+          does not own or run any property, and it does not set prices,
+          availability or cancellation terms.
+        </p>
+        <p>
+          <strong>Test mode.</strong> For now, every booking is made in the
+          provider&rsquo;s test (sandbox) environment. No card is charged,
+          no money moves, and a test booking is not a reservation you can
+          rely on at a real hotel. Pages in the booking flow say so while
+          this is the case.
+        </p>
+        <ul>
+          <li>
+            <strong>What applies to a booking.</strong> The price, taxes,
+            meal plan and cancellation terms shown when you book. Some hotels
+            also charge local fees, payable on arrival. The stay itself is
+            subject to the hotel&rsquo;s own rules.
+          </li>
+          <li>
+            <strong>Prices can change until you book.</strong> The app
+            re-checks the price with the hotel before booking and asks you to
+            accept any change, up or down.
+          </li>
+          <li>
+            <strong>Cancelling.</strong> A confirmed booking can be cancelled
+            from its page in the app. Whether anything is refunded depends on
+            the cancellation terms shown at booking; a non-refundable rate is
+            never free to cancel, and the app cannot override the
+            hotel&rsquo;s terms.
+          </li>
+          <li>
+            <strong>Unconfirmed bookings.</strong> Occasionally the app
+            can&rsquo;t tell straight away whether a booking went through. It
+            then shows the booking as being confirmed and keeps checking with
+            the provider. Don&rsquo;t book the same stay elsewhere meanwhile;
+            if it stays unconfirmed for several days, contact the hotel.
+          </li>
+          <li>
+            <strong>Guest details.</strong> Enter the lead guest&rsquo;s
+            real name and email; the hotel needs them. If the lead guest
+            isn&rsquo;t you, make sure they agree to you sharing their
+            details for the booking.
+          </li>
+        </ul>
+        <p>
+          Before real bookings are switched on, these terms will be updated
+          to say who takes payment and how refunds, receipts and payment
+          disputes are handled.
         </p>
       </LegalSection>
 
@@ -75,7 +133,9 @@ export default function TermsPage() {
           </li>
           <li>
             Do not put anything sensitive or confidential in trip notes or
-            chat, and do not enter other people&rsquo;s personal details.
+            chat, and do not enter other people&rsquo;s personal details,
+            except a booking&rsquo;s lead guest with their agreement (see
+            above).
           </li>
         </ul>
       </LegalSection>
@@ -109,7 +169,8 @@ export default function TermsPage() {
           or fit for any particular purpose. To the fullest extent the law
           allows, the owner is not liable for any loss or damage arising from
           using the app or relying on what it produces, including missed
-          bookings, wasted trips, extra costs or lost data. Nothing here
+          bookings, wasted trips, extra costs or lost data. That includes
+          anything a hotel or the booking provider does or fails to do. Nothing here
           limits any right you have that cannot lawfully be limited.
         </p>
         <p>

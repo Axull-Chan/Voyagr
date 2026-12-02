@@ -323,8 +323,10 @@ export function TripPdfDocument({ model }: { model: TripPdfModel }) {
             {model.stays.map((stay, i) => (
               <View key={`s${i}`} style={s.item} wrap={false}>
                 <Text style={s.itemTitle}>{stay.name}</Text>
+                {stay.booking ? <Text style={s.itemTitle}>{stay.booking}</Text> : null}
                 {stay.address ? <Text style={s.itemFacts}>{stay.address}</Text> : null}
                 {stay.facts ? <Text style={s.itemFacts}>{stay.facts}</Text> : null}
+                {stay.cancellation ? <Text style={s.itemFacts}>{stay.cancellation}</Text> : null}
                 {stay.isExample ? (
                   <Text style={s.example}>
                     An example stay for budgeting - not a real listing.

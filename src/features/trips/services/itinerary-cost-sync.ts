@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/types/database.types"
 import { dayCostUpdates, planBudgetLines } from "@/lib/trips/itinerary-costs"
 import { legUpdates, tripStartPoint } from "@/lib/trips/feasibility"
+import { BOOKED_STAY_SOURCE } from "@/lib/bookings/booking-guards"
 
 type Client = SupabaseClient<Database>
 
@@ -108,11 +109,13 @@ export async function syncItineraryCosts(
 /**
  * Which stored planned budget lines differ from what the plan says now. Pure,
  * exported for tests. Hotel cost counts the primary stay (what generation
- * budgets against), or every stay when none is marked primary.
+ * budgets against), or every stay when none is marked primary. A confirmed
+ * booking is made primary when it is applied, so from then on the
+ * accommodation line is the booked price (converted to the trip's currency).
  */
 export function budgetLineUpdates(input: {
   budget: number | string | null
-  hotels: { total_cost: number | string | null; is_primary: boolean | null }[]
+  hotels: { total_cost: number | string | null; is_primary: boolean | null; source?: string | null }[]
   transport: { cost: number | string | null }[]
   activities: { estimated_cost: number | string | null }[]
   stored: { id: string; category: string; planned_amount: number | string | null }[]
@@ -122,7 +125,16 @@ export function budgetLineUpdates(input: {
     return Number.isFinite(n) ? n : 0
   }
   const primary = input.hotels.filter((h) => h.is_primary)
-  const hotelTotal = (primary.length > 0 ? primary : input.hotels).reduce((s, h) => s + num(h.total_cost), 0)
+  const counted = primary.length > 0 ? primary : input.hotels
+  // A booked stay whose price couldn't be converted into the trip's currency
+  // (no exchange rate at booking time) has a null cost. Counting it as zero
+  // would make the accommodation line drop to nothing; instead the stored
+  // line is kept as the last known figure, and left unchanged.
+  const hotelCostUnknown = counted.some((h) => h.source === BOOKED_STAY_SOURCE && h.total_cost === null)
+  const storedHotelLine = input.stored.find((row) => row.category === "hotels")
+  const hotelTotal = hotelCostUnknown
+    ? num(storedHotelLine?.planned_amount ?? null)
+    : counted.reduce((s, h) => s + num(h.total_cost), 0)
   const transportTotal = input.transport.reduce((s, t) => s + num(t.cost), 0)
   const activityTotal = input.activities.reduce((s, a) => s + Math.max(0, num(a.estimated_cost)), 0)
   const budget = input.budget === null ? null : num(input.budget)
@@ -135,6 +147,7 @@ export function budgetLineUpdates(input: {
   )
 
   return input.stored.flatMap((row) => {
+    if (hotelCostUnknown && row.category === "hotels") return []
     const next = planned.get(row.category)
     if (next === undefined || num(row.planned_amount) === next) return []
     return [{ id: row.id, plannedAmount: next }]

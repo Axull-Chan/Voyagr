@@ -2,6 +2,7 @@ import { notFound } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/server"
 import { effectiveTripStatus } from "@/features/trips/services/generation-state"
+import { STAY_BOOKING_COLUMNS, type StayBookingRow } from "@/lib/bookings/booked-stay"
 import type { Tables } from "@/types/database.types"
 
 /**
@@ -42,6 +43,11 @@ export interface TripDetail {
   budget: BudgetRow[]
   expenses: ExpenseRow[]
   packing: PackingItemRow[]
+  /**
+   * Confirmed bookings, as the few facts the page, PDF and export may show
+   * (`STAY_BOOKING_COLUMNS`): never guest details or provider ids.
+   */
+  stayBookings: StayBookingRow[]
 }
 
 export async function getTripDetail(tripId: string): Promise<TripDetail> {
@@ -55,6 +61,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
     budgetResult,
     expensesResult,
     packingResult,
+    bookingsResult,
   ] = await Promise.all([
     supabase.from("trips").select("*").eq("id", tripId).maybeSingle(),
     supabase
@@ -81,6 +88,11 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
       .select("*")
       .eq("trip_id", tripId)
       .order("sort_order", { ascending: true }),
+    supabase
+      .from("hotel_bookings")
+      .select(STAY_BOOKING_COLUMNS)
+      .eq("trip_id", tripId)
+      .eq("status", "booked"),
   ])
 
   // A missing trip and a trip owned by someone else are indistinguishable
@@ -121,5 +133,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
     budget: budgetResult.data ?? [],
     expenses: expensesResult.data ?? [],
     packing: packingResult.data ?? [],
+    // An error reads as none: the stays still show, just without booking facts.
+    stayBookings: bookingsResult.error ? [] : (bookingsResult.data ?? []),
   }
 }

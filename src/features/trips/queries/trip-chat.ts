@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server"
 import type { ChatItinerarySnapshot } from "@/lib/ai/types"
 import type { Tables } from "@/types/database.types"
+import { STAY_BOOKING_COLUMNS } from "@/lib/bookings/booked-stay"
 import { getTripWeather, type DayWeather } from "@/services/weather-service"
 import {
   buildChatSnapshot,
@@ -68,7 +69,7 @@ export async function getTripChatContext(
 ): Promise<TripChatContextResult | null> {
   const supabase = await createClient()
 
-  const [tripResult, daysResult, hotelsResult, transportResult, budgetResult, expensesResult, packingResult] =
+  const [tripResult, daysResult, hotelsResult, transportResult, budgetResult, expensesResult, packingResult, bookingsResult] =
     await Promise.all([
       supabase
         .from("trips")
@@ -86,7 +87,7 @@ export async function getTripChatContext(
         .order("day_number", { ascending: true }),
       supabase
         .from("hotels")
-        .select("name, nights, price_per_night, source, is_primary, lat, lng")
+        .select("id, name, nights, price_per_night, source, is_primary, lat, lng")
         .eq("trip_id", tripId)
         .order("created_at", { ascending: true }),
       supabase
@@ -97,6 +98,8 @@ export async function getTripChatContext(
       supabase.from("budget_breakdown").select("category, planned_amount").eq("trip_id", tripId),
       supabase.from("expenses").select("amount, currency").eq("trip_id", tripId),
       supabase.from("packing_lists").select("is_checked").eq("trip_id", tripId),
+      // The booked-stay facts only (no guest details, no provider ids).
+      supabase.from("hotel_bookings").select(STAY_BOOKING_COLUMNS).eq("trip_id", tripId).eq("status", "booked"),
     ])
 
   if (!tripResult.data) return null
@@ -124,6 +127,7 @@ export async function getTripChatContext(
     budgetLines: budgetResult.data ?? [],
     expenses: expensesResult.data ?? [],
     packing: packingResult.data ?? [],
+    bookings: bookingsResult.error ? [] : (bookingsResult.data ?? []),
     liveWeather: days.length > 0 ? await liveForecast(center, trip.start_date, trip.end_date) : {},
   })
 

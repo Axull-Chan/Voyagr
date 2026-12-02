@@ -141,7 +141,9 @@ committed before the next begins — don't skip ahead without the user's go-ahea
   database by hand, byte-identical to the file, but was missing from the
   migration history; applying the migration recorded it.
   Since then: `add_hotel_bookings` (2026-11-25, version `20261125045114`) and
-  `revoke_hotel_bookings_extra_grants` (2026-11-25) — see "Hotel booking" below.
+  `revoke_hotel_bookings_extra_grants` (2026-11-25), and `link_expenses_to_hotel_bookings`
+  (2026-12-01, version `20261201094110`), and `booking_maintenance` (2026-12-02, version
+  `20261202095454`) — see "Hotel booking" below.
   Before applying the first, the live `duplicate_trip` was found to differ from the
   repo **only in comments** (stripped when first applied; the 139 code lines hash
   identically), so restating it changed nothing but the intended booking rule.
@@ -2266,7 +2268,8 @@ live is a deliberate code change, not a setting.
   `curl` from the container could. Hosts: `api.liteapi.travel/v3.0` (search + rates in
   one `POST /hotels/rates` by latitude/longitude/radius with `includeHotelData`) and
   `book.liteapi.travel/v3.0` (`POST /rates/prebook`, `POST /rates/book`,
-  `GET /bookings/{id}`, `GET /bookings/?customTags=`, `PUT /bookings/{id}` = cancel).
+  `GET /bookings/{id}`, `GET /bookings/?bookingStartDate=&bookingEndDate=` (a date range
+  is required; ours is found by matching `client_reference`), `PUT /bookings/{id}` = cancel).
   Auth: `X-API-Key` (already redacted from every error by `core/http.ts`).
 - **Match on `error.code`, not the HTTP status** (provider's rule; rates can return
   HTTP 200 with `2001` = no availability). `fetchJson` now keeps it as
@@ -2274,8 +2277,9 @@ live is a deliberate code change, not a setting.
 - **Prebook and book never retry automatically** and get a 125 s timeout (provider:
   "up to about 2 minutes"); a retried book could meet our own first attempt.
 - **Idempotency:** each row's `idempotency_key` is sent as `clientReference` (a repeat
-  is refused with `4005`) *and* as a `VOYAGR_REF` custom tag, because `GET /bookings`
-  can filter by tag but not by `clientReference`. A lost or timed-out book becomes
+  is refused with `4005`) *and* as a `VOYAGR_REF` custom tag. The lookup lists bookings
+  in a date window around the row's `created_at` and matches `client_reference` exactly
+  (the live check showed the list needs a date range). A lost or timed-out book becomes
   `pending_confirmation` and is resolved by that lookup — never recorded as failed
   (`book-outcome.ts`: only clearly-refused codes like 2001/2013/400x fail a booking;
   2014 "incomplete", 5000, timeouts, 5xx and unreadable bodies are "unknown").
@@ -2331,7 +2335,175 @@ live is a deliberate code change, not a setting.
 - Stays panel (`trip-aside.tsx`): bookings first (Booked label + confirmation + exact
   price; "Continue checkout"; "Confirming"), then plan stays with their existing est./example
   labels, and "Find a hotel" when booking is on and the trip has dates.
-- A booked stay does **not** yet change the trip's stay row, budget, expense, map or chat
-  snapshot (Phase 4); the confirmation screen says so.
-- **Not yet built:** Phase 4 trip sync (booked stay row, budget line, linked pay-now
-  expense, map popup, chat snapshot, PDF/JSON export).
+
+**Phase 4 — a booking joins the trip** (`src/features/bookings/services/apply-booking.ts`,
+`src/lib/bookings/booked-stay.ts`, migration `20261128090000_link_expenses_to_hotel_bookings.sql`):
+- **On `booked`** (from `bookRoomAction`, the pending lookup, or the checkout page's
+  "Add to trip" retry): the trip gets a `hotels` row with `source = 'booking'`, linked
+  back through `hotel_bookings.hotel_id` (compare-and-set on an empty link; if linking fails
+  the new row is deleted again). Booked stays become primary and **every other stay is
+  demoted, not deleted**, so the budget counts the booking and example stays drop out of
+  summaries (`staysForSummary`: chat, PDF, Stays panel; real plan listings stay, still "est.").
+  Then `syncItineraryCosts`. A **pay-now** booking logs one expense (category `hotels`, in
+  the booking's own currency, dated the booking day, description "Hotel booking: <name>
+  (confirmation <code>)"); **pay-at-hotel logs none**.
+- **Currency:** the stay row's `total_cost`/`price_per_night` are the paid total converted
+  into the trip's currency with the Frankfurter service; the exact paid total stays on the
+  booking and is what every surface prints. Stays panel adds "≈ €X in the trip's currency, at
+  today's rate" when the currencies differ (`convertedTotalNote`). With no rate the stay's
+  cost is null and `budgetLineUpdates` keeps the stored accommodation line, rather than
+  dropping it to zero.
+- **On `cancelled`:** the booked stay row is deleted (the booking row keeps the history; the
+  delete is filtered on `source = 'booking'` so a planned stay can't be removed); with
+  nothing else booked, one planned stay is primary again (current primary, else earliest
+  real listing, else earliest); the linked expense becomes the cancellation fee, is deleted
+  on no fee / full refund, or is kept and labelled "cancelled; refund not confirmed" when the
+  provider gave neither; then `syncItineraryCosts`.
+- **Writes:** `hotels`/`expenses` through the traveller's own client (RLS); only the
+  `hotel_id` link uses the service role. Never throws: the booking is real either way, and a
+  failed step is reported (`booking:apply-booked` / `booking:apply-cancelled`). The checkout
+  page shows "Add to trip" when a booked booking has no linked stay.
+- **The migration** (applied live 2026-12-01 as version `20261201094110`):
+  `expenses.hotel_booking_id` (nullable,
+  `on delete set null`, unique where not null, so one expense per booking even under a
+  race), plus a SECURITY INVOKER trigger: a link may only name a booking on the same trip
+  (checked under the caller's RLS, so only their own) and may be cleared but never
+  re-pointed. Verified from the catalog afterwards: nullable uuid, FK `on delete set null`,
+  the partial unique index, the trigger enabled, the guard SECURITY INVOKER with
+  `search_path=public`, RLS still on with the four existing own-row policies, 0 linked rows.
+  Security advisors identical before and after (the same five long-standing findings).
+- **Everywhere else:** `tripStartPoint` prefers a located booked stay; the map popup says
+  "Booked · <code>" (`stayMarkerDetail`); the chat snapshot gives a booked stay
+  `booking: {status, confirmationCode, total, currency, refundableUntil, refundable}` and
+  prints it as "BOOKED reservation · confirmation … · paid exactly … · <terms>" (other stays
+  say "planned, not booked"); the grounding rules say a stay is booked only if marked so,
+  and that the assistant cannot book, change or cancel a reservation or imply it did, and
+  points to "Find a hotel" / the booking's Details page in the Stays panel. The capability
+  guide no longer says "Voyagr does not book anything". PDF: "Booked - confirmation …", the
+  exact paid total "(exact)", never "est.", and the cancellation terms. JSON export: a
+  `booking` object on the booked stay with the same facts plus check-in/out; the expense's
+  `hotel_booking_id` is dropped.
+- **PII:** trip-wide reads of `hotel_bookings` (trip detail, chat) select only
+  `STAY_BOOKING_COLUMNS` (no guest name/email, no provider booking/prebook/rate/hotel id, no
+  idempotency key), and the chat, PDF and JSON builders are whitelists on top. Tests pass them
+  wider, PII-laden rows to prove none of it comes through.
+- **Tested:** unit tests (pure rules plus the orchestration against an in-memory fake
+  client: idempotency, pay-at-hotel, conversion, unlink rollback, ownership, cancel fee/
+  refund cases, never deleting a planned stay); 18 TypeScript mutations all caught (one
+  slipped first — the app-side "expense already logged" check was masked by the fake's unique
+  index — and a test pinning it was added). Migration on a throwaway local Postgres 16:
+  22 role-based scenarios including the full stay flow through the real Phase 1 triggers;
+  5 SQL mutations all caught (two slipped first because the scenarios were too weak, and they
+  were strengthened).
+- **Not verified:** any of it against the live database or a real sandbox booking end to
+  end; the Stays panel, map popup, checkout "Add to trip" and the PDF layout with a real
+  booked stay in a browser; a partial booking (fewer nights than the trip) still demotes the
+  whole-trip plan stay, so the budget then counts only the booked nights. Re-running "Add to
+  trip" after the traveller deleted the logged expense logs it again.
+
+**Phase 5 — pre-live readiness** (monitoring, the scheduled job, retention, Privacy/Terms).
+Live payment and live keys are **Phase 6**, gated on the user's explicit go-ahead.
+- **Error context** (`src/lib/bookings/booking-errors.ts`, `services/report-booking.ts`):
+  every booking report is `booking:<step>` (`search`, `select`, `prebook`, `accept-price`,
+  `book`, `resolve`, `cancel`, `discard`, `add-to-trip`, `apply-booked`, `apply-cancelled`,
+  `recheck`, `escalation`, `pii-cleanup`, `not-sandbox`; optional `:<qualifier>` such as
+  `book:unknown`) with a default severity per step: `warning` where the outcome is outside
+  our control and nothing was lost (search, prebook, book, resolve, recheck), `error`
+  where our data may be wrong or a person must look. `reportBookingError` is the only way
+  booking code reports (a test scans the files for raw `reportServerError`). It scrubs every
+  sensitive value the row holds (guest name/email, booking/prebook/rate/hotel ids,
+  confirmation code, idempotency key) from message and stack and drops the cause object.
+  Two more layers under it: `fetchJson`'s new `redact` option (`book()` passes the holder's
+  name, email, phone and our reference, so an error body that echoes them is cleaned at
+  the source), and `scrubEmails` in `serialiseError`, applied to every report, server and
+  browser. **`scrubEmails` is a linear scan around each "@", not a regex:** the obvious
+  pattern backtracked quadratically and made the existing "pathological error" test take
+  22 s. It scrubs before clipping, so a cut can't leave half an address.
+- **The job** (`src/app/api/cron/bookings/route.ts` -> `services/booking-maintenance.ts`;
+  rules in `lib/bookings/booking-maintenance.ts`): `POST` with `Authorization: Bearer
+  <CRON_SECRET>` (constant-time compare; no secret or one under 32 characters = 503, wrong
+  = 401; `api/cron` is excluded from the auth middleware). Service-role client only, each
+  write scoped to the booking's owner. Three capped passes: (1) unknown outcomes
+  (`pending_confirmation`, and `booking` untouched for 5 min = the request died) re-checked
+  on a 10/20/40/80/160 min then 6-hourly backoff, at most 10 provider calls per run and none
+  started after 45 s; settled only by what the provider says; a row whose `mode` differs
+  from the config is never looked up; (2) one escalation report, `booking:escalation`, and
+  `escalated_at` stamped, when unknown 72 h after `created_at` (even with booking switched
+  off); the checkout page and Stays panel then say "Still unconfirmed after 3 days" and tell
+  the traveller to contact the hotel before booking elsewhere (`unconfirmedNotice`, never
+  "failed"); (3) stay repair: booked, active, on a trip, no linked stay -> the Phase 4 trip
+  sync again; (4) retention: guest name and email cleared 30 days after the end of check-out
+  day (booked), after `cancelled_at` (cancelled) or after the last change (failed); rows that
+  never held details are stamped too so they leave the queue. `resolveOwnPending` and
+  `syncBookedToTrip` became session-free helpers in `services/booking-lifecycle.ts`
+  (`settlePendingBooking` etc.), shared by the actions and the job.
+- **Migration `20261201120000_booking_maintenance.sql`** (applied live 2026-12-02 as
+  version `20261202095454`; before applying, the live `hotel_bookings_guard` body was
+  confirmed byte-identical to the Phase 1 file (same md5 and length), so restating it
+  changed only the two new blocks): columns
+  `recheck_attempts`, `last_rechecked_at`, `escalated_at`, `pii_cleared_at`; a check that a
+  stamped row holds no guest details; and the guard restated with two blocks: on a
+  failed/cancelled (final) row, an update that ONLY empties the three guest fields and
+  stamps `pii_cleared_at` is allowed; once stamped, details can't be written back or
+  un-stamped. Verified from the catalog afterwards: the four columns (`recheck_attempts`
+  not null default 0), both checks, the guard with both blocks (SECURITY INVOKER,
+  `search_path=public`), both triggers enabled, RLS on with only the select-own policy,
+  `authenticated` SELECT only, 0 rows. Security advisors identical before and after (the
+  same five long-standing findings).
+- **Scheduling** is `supabase/setup/booking-maintenance-cron.sql`, deliberately **not a
+  migration** (it names the production URL; a branch or local reset must never call
+  production): enables `pg_cron` + `pg_net` and schedules `voyagr-booking-maintenance`
+  every 10 minutes, reading the bearer token from Vault (`voyagr_cron_secret`). The user
+  creates the Vault secret and the Vercel `CRON_SECRET` (sensitive, Production) themselves;
+  the file's header has the steps and the queries to inspect runs. The response body and
+  log line carry counts only.
+- **Privacy and Terms** (dated 1 December 2026): Privacy now lists what a booking stores,
+  that the booking form's guest details (not the account's) go to LiteAPI/Nuitée and, for
+  a real booking, the hotel; search data (location, dates, guests, children's ages,
+  nationality); hotel photos loaded by the browser from `static.cupid.travel`; the
+  nationality kept in local storage; bookings outliving a deleted trip; the 30-day rule;
+  and that an active booking blocks deleting its trip or the account (cancel a confirmed
+  one first, let a pending one settle). Terms gain a "Hotel bookings" section: provider,
+  Voyagr isn't a hotel or agent, **test mode (nothing charged, not a real reservation)**,
+  what applies (price/taxes/meal plan/cancellation shown at booking; local fees on arrival),
+  price re-check, cancelling, unconfirmed bookings, the lead guest's consent. **Checked
+  against Nuitée's docs (docs.nuitee.com, Dec 2026):** with the Payment SDK in an API-only
+  integration, Nuitée is merchant of record for the card charge and the app must send the
+  guest the confirmation/receipt (an invoice PDF endpoint exists); sandbox uses the account
+  card and charges nothing; Nuitée's DPA makes it the processor and the customer the
+  controller, under the Irish DPC. **Not found** in the public docs: chargeback or dispute
+  handling (the liteapi.travel/nuitee.com legal pages answered 429). So the Terms name no
+  merchant of record yet and say they will be updated, with payment, refunds, receipts and
+  disputes, before real bookings are switched on (Phase 6).
+- **Diagnostics** (SQL editor or the Supabase tool; no guest columns selected):
+  ```sql
+  -- Bookings the job should be working on: unknown for 15+ minutes, or booked but not on the trip.
+  select id, status, mode, created_at, updated_at, recheck_attempts, last_rechecked_at, escalated_at
+  from hotel_bookings
+  where (status in ('booking', 'pending_confirmation') and updated_at < now() - interval '15 minutes')
+     or (status = 'booked' and hotel_id is null and trip_id is not null and check_out >= current_date)
+  order by created_at;
+  -- Open booking errors.
+  select context, severity, occurrences, last_seen_at, left(message, 120) as message
+  from error_events where context like 'booking:%' and resolved_at is null order by last_seen_at desc;
+  ```
+- **Tested:** unit tests for the contexts/severities, scrubbing (row values, cause, stack,
+  emails, clipping, a 500 kB input), `fetchJson`/`book()` redaction, backoff, stuck and
+  overdue rules, retention boundaries, stay repair, cron auth, the notice wording, and the
+  job and `settlePendingBooking` against the in-memory fake (now shared:
+  `src/test/fake-supabase.ts`, with `in`/`gte`/`order`/`limit`). 27 TypeScript mutations all
+  caught (two slipped first: the clip test never reached the clip length, and the in-flight
+  retention test used recent timestamps; both strengthened). Migration on a throwaway local
+  Postgres 16: 19 new scenarios plus the 38 Phase 1 and 22 Phase 4 scenarios re-run against
+  the restated guard, all passing; 6 SQL mutations all caught. **Defence in depth that
+  single mutations can't show:** escalating once is guarded both by `shouldEscalate`
+  reading `escalated_at` and by the compare-and-set on it, so removing either alone still
+  passes.
+- **Not verified:** the schedule (`booking-maintenance-cron.sql` has NOT been run; it
+  waits for the user to save `CRON_SECRET` on Vercel and the Vault secret, and redeploy);
+  pg_net actually reaching Vercel; a
+  real stuck booking settling via the job; the new Privacy/Terms wording and the overdue
+  notice in a browser. Known limits: retention and repair queries read a capped batch
+  ordered by age, fine at this scale; `unconfirmedNotice` is computed in a client component
+  at render, so a page open across the 72-hour mark could differ between server and browser
+  render (a hydration warning, nothing worse).

@@ -1,5 +1,6 @@
 import type { TripDetail } from "@/features/trips/queries/trip-detail"
 import { restaurantHoursForExport } from "@/features/trips/services/restaurant-hours"
+import { bookingFactsForStay, isBookedStay } from "@/lib/bookings/booked-stay"
 
 /**
  * The portable, human-readable form of a trip.
@@ -14,6 +15,14 @@ import { restaurantHoursForExport } from "@/features/trips/services/restaurant-h
  * Provenance travels with the data. Weather and hotel rows record whether they
  * came from a real provider or an example, and that is kept: an exported file
  * with the label stripped would read as fact once it left the app.
+ *
+ * A booked stay (`source: "booking"`) carries a `booking` object with exactly
+ * what the traveller needs at the front desk: status, confirmation code, the
+ * exact paid total and its currency, and the cancellation terms. Built from a
+ * whitelist, so the guest's name and email and every provider id (booking,
+ * prebook, rate, hotel) and our idempotency key can't reach the file even if a
+ * wider row were ever passed in. An expense's link to its booking is an
+ * internal id and is dropped too.
  */
 
 export const TRIP_EXPORT_FORMAT = "voyagr-trip"
@@ -52,10 +61,29 @@ export function buildTripExport(detail: TripDetail, exportedAt = new Date()) {
         opening_hours: restaurantHoursForExport(r.opening_hours),
       })),
     })),
-    hotels: hotels.map((h) => omit(h, CHILD_KEYS)),
+    hotels: hotels.map((h) => {
+      const row = omit(h, CHILD_KEYS)
+      if (!isBookedStay(h)) return row
+      const facts = bookingFactsForStay(h.id, detail.stayBookings ?? [])
+      return {
+        ...row,
+        booking: facts
+          ? {
+              status: facts.status,
+              confirmationCode: facts.confirmationCode,
+              total: facts.total,
+              currency: facts.currency,
+              refundable: facts.refundable,
+              refundableUntil: facts.refundableUntil,
+              checkIn: facts.checkIn,
+              checkOut: facts.checkOut,
+            }
+          : null,
+      }
+    }),
     transportation: transportation.map((t) => omit(t, CHILD_KEYS)),
     budget: budget.map((b) => omit(b, CHILD_KEYS)),
-    expenses: expenses.map((e) => omit(e, CHILD_KEYS)),
+    expenses: expenses.map((e) => omit(e, [...CHILD_KEYS, "hotel_booking_id"])),
     packing: packing.map((p) => omit(p, CHILD_KEYS)),
   }
 }

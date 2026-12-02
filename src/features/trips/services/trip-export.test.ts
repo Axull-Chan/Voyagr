@@ -167,3 +167,49 @@ describe("exportFilename", () => {
     expect(name).toBe(`${"a".repeat(60)}.voyagr.json`)
   })
 })
+
+describe("a booked stay in the export", () => {
+  const bookingRow = {
+    hotel_id: "hotel-b",
+    status: "booked",
+    confirmation_code: "2Q8XK1",
+    final_total: "438.20",
+    currency: "EUR",
+    refundable_until: null,
+    cancellation_policy: { refundable: false },
+    check_in: "2026-03-01",
+    check_out: "2026-03-03",
+    // Never selected by the trip detail, and never exported even if passed in.
+    guest_first_name: "Ana",
+    guest_last_name: "Silva",
+    guest_email: "ana@example.com",
+    booking_id: "PROVIDER-BOOKING-ID",
+    provider_hotel_id: "lp1234",
+    rate_id: "RATE-ID",
+    idempotency_key: "idem-key",
+  }
+  const withBooking = {
+    ...detail,
+    hotels: [{ id: "hotel-b", trip_id: "trip-1", created_at: "x", name: "Casa do Rio", source: "booking", total_cost: 438.2 }],
+    expenses: [
+      { id: "e1", trip_id: "trip-1", created_at: "x", category: "hotels", amount: 438.2, currency: "EUR", hotel_booking_id: "bk-secret-id" },
+    ],
+    stayBookings: [bookingRow],
+  } as unknown as TripDetail
+  const out = buildTripExport(withBooking, new Date("2026-06-01T10:00:00Z"))
+
+  it("includes the confirmation code and exact total for the booked stay", () => {
+    expect(out.hotels[0]).toMatchObject({
+      name: "Casa do Rio",
+      source: "booking",
+      booking: { status: "booked", confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundable: false, refundableUntil: null },
+    })
+  })
+
+  it("strips guest details, provider ids and the expense's booking link", () => {
+    const json = JSON.stringify(out)
+    for (const leaked of ["Ana", "Silva", "ana@example.com", "PROVIDER-BOOKING-ID", "lp1234", "RATE-ID", "idem-key", "bk-secret-id", "hotel_booking_id"]) {
+      expect(json).not.toContain(leaked)
+    }
+  })
+})

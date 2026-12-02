@@ -6,6 +6,12 @@ import type {
 } from "@/lib/ai/types"
 import { isSevereForecast } from "@/lib/ai/providers/weather-warnings"
 import { analyzeDay, tripStartPoint } from "@/lib/trips/feasibility"
+import {
+  bookingFactsForStay,
+  isBookedStay,
+  staysForSummary,
+  type StayBookingRow,
+} from "@/lib/bookings/booked-stay"
 import { roundMoney } from "@/lib/trips/itinerary-costs"
 import type { MealType, TimeSlot } from "@/lib/trips/trip-domain"
 import { restaurantHoursDisplay } from "@/features/trips/services/restaurant-hours"
@@ -87,6 +93,7 @@ export interface ChatDayRow {
 }
 
 export interface ChatHotelRow {
+  id: string
   name: string
   nights: number | null
   price_per_night: number | string | null
@@ -112,6 +119,8 @@ export interface ChatSnapshotInput {
   budgetLines: { category: string; planned_amount: number | string }[]
   expenses: { amount: number | string; currency: string }[]
   packing: { is_checked: boolean }[]
+  /** Confirmed bookings (`STAY_BOOKING_COLUMNS` only); absent reads as none. */
+  bookings?: StayBookingRow[]
   /** Live forecast by date; empty when unavailable. */
   liveWeather: Record<string, DayWeather>
 }
@@ -244,13 +253,31 @@ export function chatRestaurantHours(value: string | null): string | null {
     : display.hours
 }
 
-export function chatStayFacts(hotels: ChatHotelRow[]): ChatStayFacts[] {
-  return hotels.map((hotel) => ({
-    name: hotel.name,
-    nights: hotel.nights,
-    pricePerNight: num(hotel.price_per_night),
-    isExample: hotel.source === "mock",
-  }))
+/**
+ * The stays the assistant is told about. A booked stay carries its booking's
+ * facts (and no "est." rate: the price is the exact paid total). Once anything
+ * is booked, example stays are left out, as on the trip page.
+ */
+export function chatStayFacts(hotels: ChatHotelRow[], bookings: readonly StayBookingRow[] = []): ChatStayFacts[] {
+  return staysForSummary(hotels).map((hotel) => {
+    const facts = isBookedStay(hotel) ? bookingFactsForStay(hotel.id, bookings) : null
+    return {
+      name: hotel.name,
+      nights: hotel.nights,
+      pricePerNight: facts ? null : num(hotel.price_per_night),
+      isExample: hotel.source === "mock",
+      booking: facts
+        ? {
+            status: facts.status,
+            confirmationCode: facts.confirmationCode,
+            total: facts.total,
+            currency: facts.currency,
+            refundableUntil: facts.refundableUntil,
+            refundable: facts.refundable,
+          }
+        : null,
+    }
+  })
 }
 
 export function buildChatSnapshot(input: ChatSnapshotInput): ChatItinerarySnapshot {
@@ -337,7 +364,7 @@ export function buildChatSnapshot(input: ChatSnapshotInput): ChatItinerarySnapsh
       expenses: input.expenses,
       activityCosts: days.flatMap((d) => d.activities.map((a) => a.estimated_cost)),
     }),
-    stays: chatStayFacts(input.hotels),
+    stays: chatStayFacts(input.hotels, input.bookings ?? []),
     transport: input.transportation.map((leg) => ({
       mode: leg.mode,
       from: leg.from_location,

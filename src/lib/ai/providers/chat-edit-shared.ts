@@ -210,6 +210,41 @@ export function budgetLines(budget: ChatBudgetFacts, currency: string): string {
   return lines.join("\n")
 }
 
+/** "2026-12-27 09:59 UTC" — the deadline exactly as stored, in UTC, so nothing is re-zoned or guessed. */
+function utcStamp(iso: string): string {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? iso : `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`
+}
+
+/**
+ * One stay as the assistant sees it. A BOOKED stay states its reservation
+ * facts exactly (confirmation, paid total, cancellation terms) and no "est."
+ * rate; a planned stay keeps "est."; an example says it isn't real.
+ */
+export function stayLine(stay: ChatItinerarySnapshot["stays"][number], currency: string): string {
+  const nights = stay.nights !== null ? `${stay.nights} nights` : null
+  const b = stay.booking
+  if (b) {
+    const terms = !b.refundable
+      ? "non-refundable"
+      : b.refundableUntil
+        ? `free cancellation until ${utcStamp(b.refundableUntil)}`
+        : "refundable (no deadline given)"
+    const parts = [
+      "BOOKED reservation",
+      b.confirmationCode ? `confirmation ${b.confirmationCode}` : "no confirmation code given",
+      nights,
+      b.total !== null ? `paid exactly ${money(b.total, b.currency)}` : "paid total not available",
+      terms,
+    ].filter(Boolean)
+    return `Stay: ${stay.name} · ${parts.join(" · ")}`
+  }
+  const details = [nights, stay.pricePerNight !== null ? `est. ${money(stay.pricePerNight, currency)}/night` : null].filter(
+    Boolean
+  )
+  return `Stay: ${stay.name}${stay.isExample ? " (an EXAMPLE stay for budgeting, not a real listing)" : " (planned, not booked)"}${details.length > 0 ? ` · ${details.join(" · ")}` : ""}`
+}
+
 /** Trip-level facts: who, when, how, the stay, transport and packing. */
 export function tripFactLines(snapshot: ChatItinerarySnapshot): string {
   const { trip } = snapshot
@@ -222,15 +257,7 @@ export function tripFactLines(snapshot: ChatItinerarySnapshot): string {
   if (snapshot.stays.length === 0) {
     lines.push("Stay: none on the trip")
   } else {
-    for (const stay of snapshot.stays) {
-      const details = [
-        stay.nights !== null ? `${stay.nights} nights` : null,
-        stay.pricePerNight !== null ? `est. ${money(stay.pricePerNight, snapshot.currency)}/night` : null,
-      ].filter(Boolean)
-      lines.push(
-        `Stay: ${stay.name}${stay.isExample ? " (an EXAMPLE stay for budgeting, not a real listing)" : ""}${details.length > 0 ? ` · ${details.join(" · ")}` : ""}`
-      )
-    }
+    for (const stay of snapshot.stays) lines.push(stayLine(stay, snapshot.currency))
   }
 
   for (const leg of snapshot.transport) {
@@ -270,6 +297,8 @@ export const CHAT_GROUNDING_RULES = [
   "Money: repeat the budget figures exactly as written, in the trip currency. Say 'est.' for estimates. If some expenses are NOT included, say so whenever you quote spent or remaining. Never add, convert or recompute totals yourself.",
   "Never state opening hours, ticket prices, ratings, booking rules, neighbourhoods or distances that aren't written below. Restaurant hours marked 'typical meal hours' are not that restaurant's real hours; 'unknown' means unknown.",
   "A stay marked EXAMPLE is a placeholder for budgeting, not a real hotel. The traveller's own notes are their words, not facts you have checked.",
+  "Hotel bookings: a stay is booked ONLY if its line says BOOKED reservation; any other stay is planned, not reserved — never call it booked. Quote a booked stay's confirmation code, paid total and cancellation terms exactly as written, and say a code is missing rather than inventing one.",
+  "You cannot book, change or cancel a hotel reservation, and you must never say or imply that you did, will, or are about to. For booking a stay, send the traveller to 'Find a hotel' in the Where you're staying (Stays) panel; for changing or cancelling one, to that booking's Details page from the same panel. Cancellation refunds follow the hotel's terms, which only that page can act on.",
 ].join(" ")
 
 /**
@@ -284,7 +313,7 @@ export function chatCapabilityGuide(limits: ChatEditRequest["dailyLimits"]): str
     "'Optimize pace' appears on a day marked Tight or Busy and re-spaces or moves stops.",
     "In the trip's '…' menu: Change dates (moves the whole trip, same length; logged expenses keep their dates), Edit budget, Rename, Duplicate, Download PDF, Export as JSON, Archive, Delete.",
     "Expenses are logged with 'Add expense' in the Budget section; packing items are added and ticked in the Packing section.",
-    "Nobody can change a trip's destination or number of days after it is created, and Voyagr does not book anything or check live prices or availability.",
+    "Hotels are booked from the Stays panel ('Find a hotel'), and a booking is changed or cancelled from its Details page there; you can only point to it. Nobody can change a trip's destination or number of days after it is created, and Voyagr checks live prices and availability only for hotel rooms, never for activities or restaurants.",
     `Daily limits per traveller: ${limits.messagesPerDay} assistant messages and ${limits.tripsPerDay} new AI trip plans in any 24 hours; each message to you uses one.`,
   ].join(" ")
 }

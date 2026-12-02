@@ -376,6 +376,8 @@ export async function book(cfg: EnabledBookingConfig, req: BookRequest): Promise
     headers: headers(cfg),
     timeoutMs: CHECKOUT_TIMEOUT_MS,
     retries: 0,
+    // An error body that echoes the guest back must not carry them into logs.
+    redact: [holder.firstName, holder.lastName, holder.email, req.holder.phone ?? null, req.clientReference],
     body: {
       prebookId: req.prebookId,
       clientReference: req.clientReference,

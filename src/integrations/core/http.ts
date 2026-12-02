@@ -20,6 +20,12 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PUT"
   /** JSON-serialised and sent with `content-type: application/json`. */
   body?: unknown
+  /**
+   * Personal values in this request (a guest's name or email) that must never
+   * appear in an error built from it. Matched case-insensitively and much
+   * shorter than a key may be, so a two-letter surname is caught too.
+   */
+  redact?: readonly (string | null | undefined)[]
 }
 
 const DEFAULT_TIMEOUT_MS = 8_000
@@ -56,13 +62,14 @@ export async function fetchJson<T>(
     signal,
     method = options.body === undefined ? "GET" : "POST",
     body,
+    redact = [],
   } = options
 
   let lastError: IntegrationError | undefined
   // Keys travel in the URL for several providers (Gemini `key`, OpenTripMap
   // `apikey`), so anything we build an error from is scrubbed of them first.
   const secrets = collectSecrets(url, headers)
-  const scrub = (text: string) => redactSecrets(text, secrets)
+  const scrub = (text: string) => redactPersonalValues(redactSecrets(text, secrets), redact)
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     // A fresh controller per attempt — an aborted one stays aborted.
@@ -273,6 +280,31 @@ export function redactSecrets(text: string, secrets: readonly string[] = []): st
     for (const form of new Set([secret, encodeURIComponent(secret)])) {
       out = out.split(form).join(REDACTED)
     }
+  }
+  return out
+}
+
+const PERSONAL_REDACTED = "[redacted]"
+const MIN_PERSONAL_LENGTH = 2
+
+/**
+ * Removes the given personal values (names, emails) from text, ignoring case,
+ * in plain and percent-encoded form. Over-redacts on purpose: a surname that is
+ * also part of an ordinary word is blanked there too, which costs a little
+ * readability in an error message and leaks nothing.
+ */
+export function redactPersonalValues(text: string, values: readonly (string | null | undefined)[] = []): string {
+  let out = text
+  const forms = new Set<string>()
+  for (const raw of values) {
+    const value = raw?.trim()
+    if (!value || value.length < MIN_PERSONAL_LENGTH) continue
+    forms.add(value)
+    forms.add(encodeURIComponent(value))
+  }
+  // Longest first, so "ana.silva@example.com" goes before "Ana" can split it.
+  for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), PERSONAL_REDACTED)
   }
   return out
 }

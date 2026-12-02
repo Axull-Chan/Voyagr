@@ -23,6 +23,7 @@ import { formatCurrency } from "@/lib/trips/trip-domain"
 import { formatDateRange } from "@/features/trips/components/trip-card"
 import {
   acceptPriceChangeAction,
+  addBookingToTripAction,
   bookRoomAction,
   cancelBookingAction,
   discardSelectionAction,
@@ -36,6 +37,7 @@ import {
   priceChangeText,
   storedCancellation,
   totalText,
+  unconfirmedNotice,
   type StatusTone,
 } from "@/features/bookings/services/booking-view"
 import type { CheckoutBooking } from "@/features/bookings/queries/bookings"
@@ -61,6 +63,8 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
   const [message, setMessage] = useState<string | null>(null)
 
   const view = bookingStatusView(booking.status)
+  // Computed at render: the page is server-rendered fresh on every visit and refresh.
+  const overdue = unconfirmedNotice(booking)
   const nights = nightsBetween(booking.check_in, booking.check_out)
   const quoted = Number(booking.quoted_total)
   const checked = booking.prebook_total === null ? null : Number(booking.prebook_total)
@@ -154,9 +158,15 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
 
         {booking.status === "booking" || booking.status === "pending_confirmation" ? (
           <div className="space-y-3">
-            <p className="text-muted-foreground text-sm">
-              Don&apos;t book this room again elsewhere yet: the booking may already have gone through.
-            </p>
+            {overdue ? (
+              <p role="status" className="border-notice-border bg-notice text-notice-foreground rounded-sm border px-3 py-2 text-sm">
+                {overdue.long}
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-sm">
+                Don&apos;t book this room again elsewhere yet: the booking may already have gone through.
+              </p>
+            )}
             <Button size="lg" variant="outline" disabled={pending} onClick={() => run("Checking…", () => resolvePendingBookingAction(booking.id))}>
               {busyLabel ? <Loader2 aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}
               {busyLabel ?? "Check status"}
@@ -360,9 +370,14 @@ function BookedDetails({
       </div>
       <p className="text-data-md text-foreground">{formatCurrency(total, booking.currency)}</p>
       <p className="text-sm">{cancel.text}</p>
-      <p className="text-muted-foreground text-caption">
-        Your trip&apos;s stay and budget will update from this booking in a later step.
-      </p>
+      {booking.trip_id && !booking.hotel_id ? (
+        <AddToTrip bookingId={booking.id} />
+      ) : (
+        <p className="text-muted-foreground text-caption">
+          This stay is on your trip: the map, route, budget{booking.payment_timing === "pay_now" ? ", a logged expense" : ""} and
+          the trip assistant all use it.
+        </p>
+      )}
       <Button variant="outline" size="lg" disabled={disabled} onClick={() => setOpen(true)}>
         Cancel booking
       </Button>
@@ -391,6 +406,41 @@ function BookedDetails({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+/** Shown only when a confirmed booking didn't make it onto the trip (a write after booking failed). */
+function AddToTrip({ bookingId }: { bookingId: string }) {
+  const router = useRouter()
+  const [pending, start] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="border-notice-foreground/40 space-y-2 border-l-2 pl-3">
+      <p className="text-sm">This booking is confirmed, but it isn&apos;t on your trip plan yet.</p>
+      {error ? (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      ) : null}
+      <Button
+        variant="outline"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            setError(null)
+            const r = await addBookingToTripAction(bookingId)
+            if (!r.ok) {
+              setError(r.error)
+              return
+            }
+            router.refresh()
+          })
+        }
+      >
+        {pending ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+        {pending ? "Adding…" : "Add to trip"}
+      </Button>
     </div>
   )
 }

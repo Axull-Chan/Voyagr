@@ -138,8 +138,41 @@ describe("labels that keep the assistant honest", () => {
     expect(chatRestaurantHours("  ")).toBeNull()
   })
 
+  it("gives a booked stay its booking facts, drops example stays, and never passes guest details", () => {
+    const base = { nights: 2, price_per_night: "219.10", is_primary: true, lat: 1, lng: 2 }
+    const hotels = [
+      { ...base, id: "ex", name: "Example hotel", source: "mock", is_primary: false },
+      { ...base, id: "b", name: "Casa do Rio", source: "booking" },
+    ]
+    const bookingRow = {
+      hotel_id: "b",
+      status: "booked",
+      confirmation_code: "2Q8XK1",
+      final_total: 438.2,
+      currency: "EUR",
+      refundable_until: null,
+      cancellation_policy: { refundable: false },
+      check_in: "2027-03-01",
+      check_out: "2027-03-03",
+      // Wider than STAY_BOOKING_COLUMNS on purpose: none of this may come through.
+      guest_email: "ana@example.com",
+      guest_first_name: "Ana",
+      booking_id: "PROVIDER-ID",
+    }
+    const stays = chatStayFacts(hotels, [bookingRow])
+    expect(stays).toHaveLength(1)
+    expect(stays[0]).toEqual({
+      name: "Casa do Rio",
+      nights: 2,
+      pricePerNight: null,
+      isExample: false,
+      booking: { status: "booked", confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundableUntil: null, refundable: false },
+    })
+    expect(JSON.stringify(stays)).not.toMatch(/ana@example.com|Ana|PROVIDER-ID/)
+  })
+
   it("marks a catalogue stay as an example and a sourced one as real", () => {
-    const row = { name: "X", nights: 2, price_per_night: "110", is_primary: true, lat: 1, lng: 2 }
+    const row = { id: "h1", name: "X", nights: 2, price_per_night: "110", is_primary: true, lat: 1, lng: 2 }
     expect(chatStayFacts([{ ...row, source: "mock" }])[0]).toMatchObject({ isExample: true, pricePerNight: 110 })
     expect(chatStayFacts([{ ...row, source: "opentripmap" }])[0]).toMatchObject({ isExample: false })
   })
@@ -205,7 +238,7 @@ describe("buildChatSnapshot", () => {
       },
       { day_number: 2, date: "2026-12-05", summary: null, daily_cost: null, weather: null, activities: [], restaurants: [] },
     ],
-    hotels: [{ name: "Example hotel in Lisbon", nights: 1, price_per_night: 110, source: "mock", is_primary: true, lat: 38.71, lng: -9.14 }],
+    hotels: [{ id: "h1", name: "Example hotel in Lisbon", nights: 1, price_per_night: 110, source: "mock", is_primary: true, lat: 38.71, lng: -9.14 }],
     transportation: [{ mode: "train", from_location: "Porto", to_location: "Lisbon", depart_at: null }],
     budgetLines: [{ category: "accommodation", planned_amount: 110 }],
     expenses: [{ amount: 40, currency: "EUR" }, { amount: 5, currency: "GBP" }],

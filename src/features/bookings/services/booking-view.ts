@@ -1,5 +1,6 @@
 import { formatCurrency, tripDurationDays } from "@/lib/trips/trip-domain"
 import { prebookPriceDecision, type BookingStatus } from "@/lib/bookings/booking-state"
+import { ESCALATE_AFTER_HOURS, isOverdue } from "@/lib/bookings/booking-maintenance"
 
 /**
  * Every word the booking screens say about money, dates, cancellation and
@@ -131,6 +132,28 @@ export function bookingStatusView(status: string): StatusView {
   }
 }
 
+/**
+ * For a booking still unconfirmed after the escalation window: what the
+ * traveller should do now. Null otherwise. It never says the booking failed
+ * (nobody knows that), and it never tells them to book again; it sends them to
+ * the one party who can answer, the hotel.
+ */
+export function unconfirmedNotice(
+  b: { status: string; created_at: string; hotel_name: string },
+  now: Date = new Date()
+): { short: string; long: string } | null {
+  if (b.status !== "pending_confirmation" && b.status !== "booking") return null
+  if (!isOverdue(b, now)) return null
+  const days = Math.floor(ESCALATE_AFTER_HOURS / 24)
+  return {
+    short: `Still unconfirmed after ${days} days`,
+    long:
+      `We still haven't had an answer about this booking after ${days} days, and we keep checking. ` +
+      `Before you book this stay anywhere else, contact ${b.hotel_name} directly and ask whether they hold a ` +
+      "reservation in the lead guest's name for these dates.",
+  }
+}
+
 /** Which bookings the trip's Stays panel lists: held, in flight, or mid-checkout. */
 export function showInStaysPanel(status: string): boolean {
   return status !== "failed" && status !== "cancelled"
@@ -146,6 +169,17 @@ export function bookingPrice(b: {
   if (b.status === "booked" && b.final_total !== null) return { amount: Number(b.final_total), confirmed: true }
   const latest = b.prebook_total ?? b.quoted_total
   return { amount: Number(latest), confirmed: false }
+}
+
+/**
+ * "≈ €462.10 in the trip's currency, at today's rate" — only when the booking
+ * was priced in another currency and a rate exists. The exact amount paid is
+ * always shown first, in the booking's own currency; this is the label that
+ * says the budget's figure was converted rather than quoted.
+ */
+export function convertedTotalNote(converted: number | null, from: string, to: string): string | null {
+  if (from === to || converted === null || !Number.isFinite(converted)) return null
+  return `≈ ${formatCurrency(converted, to)} in the trip's currency, at today's rate`
 }
 
 /** Check-out default for a trip: the day after its last day (a one-day trip still needs a night). */
