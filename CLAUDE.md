@@ -2457,6 +2457,16 @@ Live payment and live keys are **Phase 6**, gated on the user's explicit go-ahea
   creates the Vault secret and the Vercel `CRON_SECRET` (sensitive, Production) themselves;
   the file's header has the steps and the queries to inspect runs. The response body and
   log line carry counts only.
+  **Live since 2026-12-05:** run by hand on `ai-travel-planner` (it enabled `pg_cron` 1.6.4
+  and `pg_net` 0.20.4); `cron.job` holds one job, `voyagr-booking-maintenance` (jobid 1,
+  `*/10 * * * *`, active, as `postgres`). The 12:00 UTC run reached the route (HTTP 200) but
+  every query failed with `Invalid API key`: the `SUPABASE_SERVICE_ROLE_KEY` on Vercel
+  Production was a wrong value (the project still accepts legacy JWT keys, so it was not a
+  disabled-key problem). That also meant every booking write on production would have failed.
+  The user replaced the key and redeployed (c8e8761); the 12:10 run returned HTTP 200 with
+  `errors: 0`. To pause: `select cron.unschedule('voyagr-booking-maintenance');` re-running
+  the file restores it. Recent results: `select status_code, created, content from
+  net._http_response order by created desc limit 10;` (pg_net keeps ~6 hours).
 - **Privacy and Terms** (dated 1 December 2026): Privacy now lists what a booking stores,
   that the booking form's guest details (not the account's) go to LiteAPI/Nuitée and, for
   a real booking, the hotel; search data (location, dates, guests, children's ages,
@@ -2499,10 +2509,8 @@ Live payment and live keys are **Phase 6**, gated on the user's explicit go-ahea
   single mutations can't show:** escalating once is guarded both by `shouldEscalate`
   reading `escalated_at` and by the compare-and-set on it, so removing either alone still
   passes.
-- **Not verified:** the schedule (`booking-maintenance-cron.sql` has NOT been run; it
-  waits for the user to save `CRON_SECRET` on Vercel and the Vault secret, and redeploy);
-  pg_net actually reaching Vercel; a
-  real stuck booking settling via the job; the new Privacy/Terms wording and the overdue
+- **Not verified:** a real stuck booking settling via the job (no booking has been stuck
+  yet; the live runs so far found nothing to do); the new Privacy/Terms wording and the overdue
   notice in a browser. Known limits: retention and repair queries read a capped batch
   ordered by age, fine at this scale; `unconfirmedNotice` is computed in a client component
   at render, so a page open across the 72-hour mark could differ between server and browser
