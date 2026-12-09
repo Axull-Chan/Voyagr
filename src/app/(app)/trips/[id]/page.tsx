@@ -36,6 +36,10 @@ import { TripSources } from "@/features/trips/components/detail/trip-sources"
 import { dataSourceGroups, usesRealPlaces } from "@/lib/attribution"
 import { dayWindow, flightWarnings } from "@/lib/trips/flights"
 import { FlightsPanel } from "@/features/trips/components/detail/flights-panel"
+import { TripPlanViews, type PlanView } from "@/features/trips/components/detail/trip-plan-views"
+import { TripCalendar } from "@/features/trips/components/detail/trip-calendar"
+import { destinationTimeZone } from "@/features/trips/services/destination-timezone"
+import { buildTripCalendarView } from "@/lib/trips/trip-calendar-view"
 import {
   FEASIBILITY_STATUS_LABEL,
   analyzeDay,
@@ -44,6 +48,7 @@ import {
 
 interface TripDetailPageProps {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ view?: string | string[] }>
 }
 
 export async function generateMetadata({
@@ -75,13 +80,14 @@ export async function generateMetadata({
  */
 export const maxDuration = 150
 
-export default async function TripDetailPage({ params }: TripDetailPageProps) {
-  const { id } = await params
-  const [
-    { trip, days, hotels, transportation, budget, expenses, packing, stayBookings, flights },
-    chatHistory,
-    bookings,
-  ] = await Promise.all([getTripDetail(id), getTripChatHistory(id), getTripBookings(id)])
+export default async function TripDetailPage({ params, searchParams }: TripDetailPageProps) {
+  const [{ id }, { view: viewParam }] = await Promise.all([params, searchParams])
+  const [detail, chatHistory, bookings] = await Promise.all([
+    getTripDetail(id),
+    getTripChatHistory(id),
+    getTripBookings(id),
+  ])
+  const { trip, days, hotels, transportation, budget, expenses, packing, stayBookings, flights } = detail
   // Booking needs the feature on and dates to book against.
   const canBook = canStartNewBooking(bookingConfig()).ok && Boolean(trip.start_date && trip.end_date) && trip.status !== "generating"
 
@@ -220,6 +226,13 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
       : []
   })
 
+  // The calendar view: only for a trip whose days have dates. Every time on it
+  // is the destination's wall clock (as stored); the zone is only a label.
+  const calendarView =
+    days.length > 0 ? buildTripCalendarView({ days, hotels, stayBookings, flights }) : null
+  const zone = calendarView ? destinationTimeZone(detail) : null
+  const initialView: PlanView = calendarView && viewParam === "calendar" ? "calendar" : "list"
+
   function forecastFor(day: (typeof days)[number]): DayForecast | null {
     const fresh = day.date ? liveWeather?.data.byDate[day.date] : undefined
     if (fresh) {
@@ -286,6 +299,59 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
    * below `lg` the reader gets hero → day plan → map → stays/transport →
    * budget → packing, which is narrative-first by construction.
    */
+  // The day-by-day list: the itinerary's main view, and one of the two tabs
+  // when the trip can also be shown on a calendar.
+  const dayList = (
+    <>
+      {flaggedDays.length > 0 ? (
+        // Only the days worth a second look, each linking to its section.
+        <p className="text-data-sm text-notice-foreground -mt-2 mb-4">
+          {flaggedDays.length === 1 ? "1 day looks" : `${flaggedDays.length} days look`}{" "}
+          tight or busy:{" "}
+          {flaggedDays.map(({ dayNumber, status }, index) => (
+            <span key={dayNumber}>
+              {index > 0 ? ", " : null}
+              <a
+                href={`#day-${dayNumber}`}
+                className="focus-visible:ring-ring rounded-sm underline underline-offset-2 focus-visible:ring-2 focus-visible:outline-none"
+              >
+                Day {dayNumber} ({FEASIBILITY_STATUS_LABEL[status].toLowerCase()})
+              </a>
+            </span>
+          ))}
+        </p>
+      ) : null}
+      {days.length > 0 ? (
+        <div className="divide-border divide-y">
+          {days.map((day) => (
+            <DayTimeline
+              key={day.id}
+              day={day}
+              currency={trip.currency}
+              forecast={forecastFor(day)}
+              feasibility={feasibilityByDay.get(day.id) ?? null}
+              flightWindow={dayWindow(day.date, flights)}
+              tripId={trip.status === "ready" ? trip.id : null}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="border-border border-t py-10 text-center">
+          <p className="text-muted-foreground text-sm">
+            {trip.status === "draft"
+              ? "This trip is still a draft — its itinerary hasn't been generated yet."
+              : trip.status === "generating"
+                ? "Your itinerary is being generated. Refresh in a minute."
+                : "No itinerary yet."}
+          </p>
+          {trip.status === "draft" ? (
+            <GenerateItineraryButton tripId={trip.id} />
+          ) : null}
+        </div>
+      )}
+    </>
+  )
+
   return (
     <>
       <Reveal mode="mount">
@@ -325,54 +391,24 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
           {/* The spine. Nothing else shares this column. */}
           <div className="min-w-0">
             <RevealItem>
-              <h2 className="text-destination text-foreground mb-4">
-                Day by day
-              </h2>
-              {flaggedDays.length > 0 ? (
-                // Only the days worth a second look, each linking to its section.
-                <p className="text-data-sm text-notice-foreground -mt-2 mb-4">
-                  {flaggedDays.length === 1 ? "1 day looks" : `${flaggedDays.length} days look`}{" "}
-                  tight or busy:{" "}
-                  {flaggedDays.map(({ dayNumber, status }, index) => (
-                    <span key={dayNumber}>
-                      {index > 0 ? ", " : null}
-                      <a
-                        href={`#day-${dayNumber}`}
-                        className="focus-visible:ring-ring rounded-sm underline underline-offset-2 focus-visible:ring-2 focus-visible:outline-none"
-                      >
-                        Day {dayNumber} ({FEASIBILITY_STATUS_LABEL[status].toLowerCase()})
-                      </a>
-                    </span>
-                  ))}
-                </p>
-              ) : null}
-              {days.length > 0 ? (
-                <div className="divide-border divide-y">
-                  {days.map((day) => (
-                    <DayTimeline
-                      key={day.id}
-                      day={day}
-                      currency={trip.currency}
-                      forecast={forecastFor(day)}
-                      feasibility={feasibilityByDay.get(day.id) ?? null}
-                      flightWindow={dayWindow(day.date, flights)}
-                      tripId={trip.status === "ready" ? trip.id : null}
+              {calendarView ? (
+                <TripPlanViews
+                  initialView={initialView}
+                  calendar={
+                    <TripCalendar
+                      view={calendarView}
+                      zoneLabel={zone ? `${trip.destination} (${zone})` : trip.destination}
                     />
-                  ))}
-                </div>
+                  }
+                  list={dayList}
+                />
               ) : (
-                <div className="border-border border-t py-10 text-center">
-                  <p className="text-muted-foreground text-sm">
-                    {trip.status === "draft"
-                      ? "This trip is still a draft — its itinerary hasn't been generated yet."
-                      : trip.status === "generating"
-                        ? "Your itinerary is being generated. Refresh in a minute."
-                        : "No itinerary yet."}
-                  </p>
-                  {trip.status === "draft" ? (
-                    <GenerateItineraryButton tripId={trip.id} />
-                  ) : null}
-                </div>
+                <>
+                  <h2 className="text-destination text-foreground mb-4">
+                    Day by day
+                  </h2>
+                  {dayList}
+                </>
               )}
             </RevealItem>
           </div>

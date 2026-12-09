@@ -2716,3 +2716,39 @@ is stored.
   proposal applied end to end, the calendar file imported into Google/Apple/Outlook. Not built:
   flights in the creation wizard (add them to a draft, then Generate), connections/multi-leg,
   flight lookup by number.
+
+**Calendar view (Dec 2026).** The trip page's itinerary has two tabs, "Day by day" (the existing
+list) and "Calendar", when the trip's days have dates (`trip-plan-views.tsx`, `trip-calendar.tsx`;
+model in `lib/trips/trip-calendar-view.ts`, pure and tested).
+- **The grid** is Monday-first weeks over the trip's dates. It stretches to flights or stays up to
+  7 days outside the trip, e.g. an overnight arrival the day before. Each cell shows the day's stop
+  count, plane icons for arrival and departure, a warning if a stop clashes with a flight, and a
+  bar for the stay: solid if booked, dashed if a test booking, light if planned, dashed grey if an
+  example. The legend lists only what the trip actually shows.
+- **The selected date** is laid out hour by hour:
+  - From 06:00 (earlier if a stop or flight is earlier) to midnight.
+  - Overlapping stops sit side by side (`assignLanes`).
+  - The flight windows are shaded from the planner's own rule (`dayWindow`): "Not there yet",
+    then 2 h "Airport to stay" after landing, then 3 h "To the airport" before take-off, then
+    "Flown out". Days before landing or after leaving are shaded whole.
+  - Flight, stay and the day's note are also given as text above the timeline, so the shading is
+    decoration only.
+- **Nothing invented:** a stop with no start time is listed under "No set time". A stop with no
+  duration is drawn as a short marker whose label says "no duration listed". A stop past midnight
+  says "to after midnight". The stays shown follow the `.ics` export's rule (booked stays, else the
+  primary one).
+- **Times** are the destination's wall clock, as stored. The page names the zone
+  (`destinationTimeZone`, server-side) only as a label; nothing is converted.
+- **Choosing the tab** is mirrored in `?view=calendar`, written with `replaceState`. The server
+  reads it, so a reload opens the same tab with no hydration mismatch. A `#day-N` link (the "tight
+  or busy" notice, a shared link) switches to the list first, and "Open in day list" does the same
+  for the selected date. The tabs follow the ARIA tabs pattern, including arrow, Home and End keys.
+- **Verified:**
+  - 25 unit tests. 7 mutations all caught; the lane-boundary mutation needed a stronger test
+    first.
+  - A temporary probe page (since deleted) in a production build at 375 and 1280 px: no
+    horizontal overflow (cells 46 px wide at 375), no timeline block outside its column, no
+    console errors.
+  - Tab switching and the URL, arrow keys, "Open in day list", `?view=calendar` on load, and a
+    `#day-3` hash switching back to the list.
+- **Not verified:** the real trip page with a signed-in user and real data; screen-reader output.
