@@ -336,6 +336,64 @@ function mapHotel(
   }
 }
 
+/** Limits the response schema used to enforce, now enforced here (see `normalizeModelItinerary`). */
+export const MAX_ACTIVITIES_PER_DAY = 5
+export const MAX_RESTAURANTS_PER_DAY = 3
+const DURATION_RANGE = { min: 15, max: 480, fallback: 90 } as const
+const TRANSPORT_MINUTES_MAX = 1440
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+/**
+ * Bring a model response into the shape the schema used to guarantee before
+ * any of it is used: exactly `dayCount` days (extra days dropped, missing ones
+ * added empty with a warning), at most 5 activities and 3 restaurants a day,
+ * durations within 15-480 minutes, and no negative or non-numeric cost or
+ * travel time. Gemini's schema can't carry these any more (a schema with
+ * them was refused as too complex to serve), and the OpenAI schema still
+ * does, so for it this is a no-op. `startTime` isn't checked here: the route
+ * planner re-times any stop whose time doesn't parse or doesn't fit its slot.
+ */
+export function normalizeModelItinerary(
+  model: ModelItinerary,
+  dayCount: number
+): { model: ModelItinerary; warnings: string[] } {
+  const warnings: string[] = []
+  const days: ModelDay[] = []
+  for (let i = 0; i < dayCount; i += 1) {
+    const day = model.days[i]
+    if (!day) {
+      warnings.push(`Day ${i + 1} came back without a plan, so it has been left open for you to fill in.`)
+      days.push({ dayNumber: i + 1, summary: "", activities: [], restaurants: [] })
+      continue
+    }
+    days.push({
+      ...day,
+      dayNumber: i + 1,
+      activities: day.activities.slice(0, MAX_ACTIVITIES_PER_DAY).map((a) => ({
+        ...a,
+        durationMinutes: Math.round(
+          Math.min(
+            DURATION_RANGE.max,
+            Math.max(DURATION_RANGE.min, finiteOr(a.durationMinutes, DURATION_RANGE.fallback))
+          )
+        ),
+        estimatedCost: Math.max(0, finiteOr(a.estimatedCost, 0)),
+      })),
+      restaurants: day.restaurants.slice(0, MAX_RESTAURANTS_PER_DAY),
+    })
+  }
+  const transportation = model.transportation.map((t) => ({
+    ...t,
+    durationMinutes: Math.round(Math.min(TRANSPORT_MINUTES_MAX, Math.max(0, finiteOr(t.durationMinutes, 0)))),
+    cost: Math.max(0, finiteOr(t.cost, 0)),
+    dayNumber: t.dayNumber !== null && Number.isInteger(t.dayNumber) ? t.dayNumber : null,
+  }))
+  return { model: { ...model, days, transportation }, warnings }
+}
+
 function mapDay(
   modelDay: ModelDay,
   dayIndex: number,
@@ -514,10 +572,15 @@ export function assembleItinerary(args: {
   candidates: Candidates
   providerId: string
 }): GeneratedItinerary {
-  const { model, request, sourced, dayCount, nights, candidates, providerId } = args
+  const { request, sourced, dayCount, nights, candidates, providerId } = args
+  const normalized = normalizeModelItinerary(args.model, dayCount)
+  const model = normalized.model
   // Weather claims are the forecast's to make, not the model's.
   const tripDates = Array.from({ length: dayCount }, (_, i) => addDays(request.startDate, i))
-  const warnings: string[] = reconcileWeatherWarnings(model.warnings, sourced.weatherByDate, tripDates)
+  const warnings: string[] = [
+    ...reconcileWeatherWarnings(model.warnings, sourced.weatherByDate, tripDates),
+    ...normalized.warnings,
+  ]
   const originPoint = { lat: sourced.latitude, lng: sourced.longitude }
 
   // The stay is each day's starting point when it's a real listing; an example

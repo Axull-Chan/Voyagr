@@ -380,8 +380,11 @@ function asMealType(value: string | null): (typeof MEAL_TYPES)[number] {
     : "lunch"
 }
 
+/** At most this many edits are proposed in one chat turn. */
+export const MAX_CHAT_OPERATIONS = 6
+
 function inRange(value: number | null, dayCount: number): value is number {
-  return value !== null && value >= 1 && value <= dayCount
+  return value !== null && Number.isInteger(value) && value >= 1 && value <= dayCount
 }
 
 export function resolveChatOperations(
@@ -393,7 +396,8 @@ export function resolveChatOperations(
   const warnings: string[] = []
   const operations: ChatOperation[] = []
 
-  for (const op of model.operations) {
+  // The cap the response schema used to carry (Gemini refused it as too complex).
+  for (const op of model.operations.slice(0, MAX_CHAT_OPERATIONS)) {
     switch (op.kind) {
       case "add_activity": {
         const venue = op.venueRef ? candidates.attractionsById.get(op.venueRef) : undefined

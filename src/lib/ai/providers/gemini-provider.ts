@@ -47,13 +47,23 @@ import { createStructuredResponse, isGeminiConfigured } from "@/integrations/gem
  * actually constrains valid data, and the mapping code in `venue-grounded.ts`
  * only ever reads named fields, so a stray extra key would just be ignored,
  * not trusted.
+ *
+ * **Only `enum`s constrain values here** (Dec 2026). Gemini compiles the schema
+ * into a state machine for constrained decoding, and newer models refuse one
+ * that is too large: `gemini-3.8-flash` answered 400 "The specified schema
+ * produces a constraint that has too many states for serving" for this schema
+ * when it also fixed the day count (`minItems = maxItems = dayCount`, which
+ * unrolls the whole day object once per day), capped activities/restaurants,
+ * matched `startTime` against a regex and bounded every number. Those rules now
+ * live in `normalizeModelItinerary` (venue-grounded.ts) and
+ * `resolveChatOperations`; the venue enums stay, since they are what keeps the
+ * model from naming a place that doesn't exist.
  */
 
-function buildSchema(
+export function buildSchema(
   attractionIds: string[],
   restaurantIds: string[],
-  hotelIds: string[],
-  dayCount: number
+  hotelIds: string[]
 ) {
   const activityIdSchema =
     attractionIds.length > 0
@@ -68,18 +78,14 @@ function buildSchema(
       summary: { type: "string" },
       days: {
         type: "array",
-        minItems: dayCount,
-        maxItems: dayCount,
         items: {
           type: "object",
           required: ["dayNumber", "summary", "activities", "restaurants"],
           properties: {
-            dayNumber: { type: "integer", minimum: 1, maximum: dayCount },
+            dayNumber: { type: "integer" },
             summary: { type: "string" },
             activities: {
               type: "array",
-              minItems: 1,
-              maxItems: 5,
               items: {
                 type: "object",
                 required: [
@@ -96,19 +102,14 @@ function buildSchema(
                   venueId: activityIdSchema,
                   title: { type: "string" },
                   description: { type: "string" },
-                  startTime: {
-                    type: "string",
-                    pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$",
-                  },
-                  durationMinutes: { type: "integer", minimum: 15, maximum: 480 },
-                  estimatedCost: { type: "number", minimum: 0 },
+                  startTime: { type: "string" },
+                  durationMinutes: { type: "integer" },
+                  estimatedCost: { type: "number" },
                 },
               },
             },
             restaurants: {
               type: "array",
-              minItems: 0,
-              maxItems: 3,
               items: {
                 type: "object",
                 required: ["mealType", "venueId"],
@@ -147,10 +148,10 @@ function buildSchema(
             provider: { type: "string", nullable: true },
             fromLocation: { type: "string" },
             toLocation: { type: "string" },
-            durationMinutes: { type: "integer", minimum: 0, maximum: 1440 },
-            cost: { type: "number", minimum: 0 },
+            durationMinutes: { type: "integer" },
+            cost: { type: "number" },
             notes: { type: "string", nullable: true },
-            dayNumber: { type: "integer", nullable: true, minimum: 1, maximum: dayCount },
+            dayNumber: { type: "integer", nullable: true },
           },
         },
       },
@@ -168,7 +169,7 @@ function buildSchema(
  * `selectCandidates`/`assignItemRefIds` already produce — never a real id,
  * for the reason documented on `assignItemRefIds`.
  */
-function buildChatSchema(dayCount: number, candidates: Candidates, itemRefs: ItemRefs) {
+export function buildChatSchema(candidates: Candidates, itemRefs: ItemRefs) {
   const venueRefs = [...candidates.attractionsById.keys(), ...candidates.restaurantsById.keys()]
   const itemRefIds = [...itemRefs.activitiesByRef.keys(), ...itemRefs.restaurantsByRef.keys()]
 
@@ -179,7 +180,6 @@ function buildChatSchema(dayCount: number, candidates: Candidates, itemRefs: Ite
       reply: { type: "string" },
       operations: {
         type: "array",
-        maxItems: 6,
         items: {
           type: "object",
           required: [
@@ -211,7 +211,7 @@ function buildChatSchema(dayCount: number, candidates: Candidates, itemRefs: Ite
                 "none",
               ],
             },
-            dayNumber: { type: "integer", nullable: true, minimum: 1, maximum: dayCount },
+            dayNumber: { type: "integer", nullable: true },
             timeSlot: { type: "string", nullable: true, enum: [...TIME_SLOTS] },
             mealType: { type: "string", nullable: true, enum: [...MEAL_TYPES] },
             venueRef:
@@ -222,17 +222,13 @@ function buildChatSchema(dayCount: number, candidates: Candidates, itemRefs: Ite
               itemRefIds.length > 0
                 ? { type: "string", nullable: true, enum: itemRefIds }
                 : { type: "string", nullable: true },
-            toDayNumber: { type: "integer", nullable: true, minimum: 1, maximum: dayCount },
+            toDayNumber: { type: "integer", nullable: true },
             toTimeSlot: { type: "string", nullable: true, enum: [...TIME_SLOTS] },
             title: { type: "string", nullable: true },
             description: { type: "string", nullable: true },
-            startTime: {
-              type: "string",
-              nullable: true,
-              pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$",
-            },
-            durationMinutes: { type: "integer", nullable: true, minimum: 15, maximum: 480 },
-            estimatedCost: { type: "number", nullable: true, minimum: 0 },
+            startTime: { type: "string", nullable: true },
+            durationMinutes: { type: "integer", nullable: true },
+            estimatedCost: { type: "number", nullable: true },
             summary: { type: "string", nullable: true },
           },
         },
@@ -267,8 +263,7 @@ export class GeminiProvider implements AiProvider {
     const schema = buildSchema(
       [...candidates.attractionsById.keys()],
       [...candidates.restaurantsById.keys()],
-      [...candidates.hotelsById.keys()],
-      dayCount
+      [...candidates.hotelsById.keys()]
     )
     const { system, user } = buildPrompt(request, groundedContext, dayCount, candidates)
 
@@ -320,7 +315,7 @@ export class GeminiProvider implements AiProvider {
     const itemRefs = assignItemRefIds(request.itinerary)
     const dayCount = request.itinerary.days.length
 
-    const schema = buildChatSchema(dayCount, candidates, itemRefs)
+    const schema = buildChatSchema(candidates, itemRefs)
     const { system, user } = buildChatPrompt(request, candidates, itemRefs)
 
     let model: ModelChatResponse
