@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import {
   Archive,
   ArchiveRestore,
+  CalendarPlus,
   CalendarRange,
   Copy,
   Download,
@@ -184,6 +185,11 @@ export function TripActionsMenu({
     window.location.assign(`/trips/${tripId}/export/pdf`)
   }
 
+  function downloadCalendar() {
+    // Same mechanism again: an .ics file to import into a calendar app.
+    window.location.assign(`/trips/${tripId}/export/calendar`)
+  }
+
   return (
     <>
       <DropdownMenu>
@@ -217,6 +223,9 @@ export function TripActionsMenu({
           )}
           <DropdownMenuItem onClick={downloadPdf}>
             <FileText aria-hidden="true" /> Download PDF
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={downloadCalendar}>
+            <CalendarPlus aria-hidden="true" /> Add to calendar (.ics)
           </DropdownMenuItem>
           <DropdownMenuItem onClick={exportTrip}>
             <Download aria-hidden="true" /> Export as JSON

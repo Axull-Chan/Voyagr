@@ -118,3 +118,8 @@ export function exportFilename(title: string): string {
 export function pdfFilename(title: string): string {
   return `${filenameSlug(title)}.pdf`
 }
+
+/** Same whitelist slug again, for the calendar file. */
+export function calendarFilename(title: string): string {
+  return `${filenameSlug(title)}.ics`
+}
