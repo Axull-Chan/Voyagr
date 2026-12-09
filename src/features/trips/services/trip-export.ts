@@ -70,6 +70,8 @@ export function buildTripExport(detail: TripDetail, exportedAt = new Date()) {
         booking: facts
           ? {
               status: facts.status,
+              // A test booking (sandbox): nothing was charged, no room is held.
+              test: facts.test,
               confirmationCode: facts.confirmationCode,
               total: facts.total,
               currency: facts.currency,

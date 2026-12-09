@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.18"
   }
   public: {
     Tables: {
@@ -33,6 +33,7 @@ export type Database = {
           trip_day_id: string
           walking_distance_km: number | null
         }
+        ComputedFields: never
         Insert: {
           category?: string | null
           created_at?: string
@@ -87,18 +88,41 @@ export type Database = {
           status: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          id?: number
+          id?: never
           kind: string
           status?: string
           user_id: string
         }
         Update: {
           created_at?: string
-          id?: number
+          id?: never
           kind?: string
           status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      booking_rate_events: {
+        Row: {
+          created_at: string
+          id: number
+          kind: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: number
+          kind: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: number
+          kind?: string
           user_id?: string
         }
         Relationships: []
@@ -112,6 +136,7 @@ export type Database = {
           planned_amount: number
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           actual_amount?: number
           category: string
@@ -158,13 +183,14 @@ export type Database = {
           stack: string | null
           user_agent: string | null
         }
+        ComputedFields: never
         Insert: {
           app_release?: string | null
           context?: string | null
           digest?: string | null
           fingerprint: string
           first_seen_at?: string
-          id?: number
+          id?: never
           last_seen_at?: string
           last_user_id?: string | null
           message: string
@@ -183,7 +209,7 @@ export type Database = {
           digest?: string | null
           fingerprint?: string
           first_seen_at?: string
-          id?: number
+          id?: never
           last_seen_at?: string
           last_user_id?: string | null
           message?: string
@@ -210,6 +236,7 @@ export type Database = {
           id: string
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           category: string
@@ -261,6 +288,7 @@ export type Database = {
           type: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -319,11 +347,12 @@ export type Database = {
           hotel_name: string
           id: string
           idempotency_key: string
-          lat: number | null
           last_rechecked_at: string | null
+          lat: number | null
           lng: number | null
           mode: string
           payment_timing: string
+          payment_transaction_id: string | null
           pii_cleared_at: string | null
           prebook_expires_at: string | null
           prebook_id: string | null
@@ -341,6 +370,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           adults: number
@@ -366,11 +396,12 @@ export type Database = {
           hotel_name: string
           id?: string
           idempotency_key?: string
-          lat?: number | null
           last_rechecked_at?: string | null
+          lat?: number | null
           lng?: number | null
           mode: string
           payment_timing?: string
+          payment_transaction_id?: string | null
           pii_cleared_at?: string | null
           prebook_expires_at?: string | null
           prebook_id?: string | null
@@ -413,11 +444,12 @@ export type Database = {
           hotel_name?: string
           id?: string
           idempotency_key?: string
-          lat?: number | null
           last_rechecked_at?: string | null
+          lat?: number | null
           lng?: number | null
           mode?: string
           payment_timing?: string
+          payment_transaction_id?: string | null
           pii_cleared_at?: string | null
           prebook_expires_at?: string | null
           prebook_id?: string | null
@@ -473,6 +505,7 @@ export type Database = {
           total_cost: number | null
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           amenities?: string[]
@@ -533,6 +566,7 @@ export type Database = {
           sort_order: number
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string | null
           created_at?: string
@@ -570,6 +604,7 @@ export type Database = {
           preferred_currency: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -604,6 +639,7 @@ export type Database = {
           rating: number | null
           trip_day_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           cuisine?: string | null
@@ -662,6 +698,7 @@ export type Database = {
           trip_day_id: string | null
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           arrive_at?: string | null
           booking_reference?: string | null
@@ -724,6 +761,7 @@ export type Database = {
           role: string
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           applied_at?: string | null
           content: string
@@ -765,6 +803,7 @@ export type Database = {
           summary: string | null
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           daily_budget?: number | null
@@ -804,6 +843,7 @@ export type Database = {
           trip_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           created_at?: string
@@ -863,6 +903,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           accommodation?: string | null
           additional_notes?: string | null
@@ -930,6 +971,7 @@ export type Database = {
           trip_day_id: string
           wind_kph: number | null
         }
+        ComputedFields: never
         Insert: {
           condition: string
           fetched_at?: string
@@ -973,51 +1015,44 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      hotel_booking_is_active: {
-        Args: { p_status: string; p_check_out: string }
-        Returns: boolean
-      }
-      confirm_ai_quota: {
-        Args: { p_usage_id: number }
-        Returns: boolean
-      }
+      confirm_ai_quota: { Args: { p_usage_id: number }; Returns: boolean }
       consume_ai_quota: {
-        Args: {
-          p_kind: string
-          p_user_limit: number
-          p_global_limit: number
-        }
+        Args: { p_global_limit: number; p_kind: string; p_user_limit: number }
         Returns: {
           allowed: boolean
-          reason: string | null
-          usage_id: number | null
-          used_count: number
           max_allowed: number
-          resets_at: string | null
+          reason: string
+          resets_at: string
+          usage_id: number
+          used_count: number
         }[]
       }
-      duplicate_trip: {
-        Args: { source_trip_id: string }
-        Returns: string
-      }
-      shift_trip_dates: {
-        Args: { p_trip_id: string; p_new_start: string }
-        Returns: string
+      consume_booking_rate: { Args: { p_kind: string }; Returns: Json }
+      duplicate_trip: { Args: { source_trip_id: string }; Returns: string }
+      hotel_booking_is_active: {
+        Args: { p_check_out: string; p_status: string }
+        Returns: boolean
       }
       report_error: {
+        // Hand-kept after regenerating: the generator marks every argument
+        // non-null, but report_error takes explicit nulls (see toRpcArgs).
         Args: {
-          p_source: string
-          p_severity: string
           p_context: string | null
-          p_name: string | null
-          p_message: string
-          p_stack: string | null
-          p_route: string | null
           p_digest: string | null
+          p_message: string
+          p_name: string | null
           p_release: string | null
+          p_route: string | null
+          p_severity: string
+          p_source: string
+          p_stack: string | null
           p_user_agent: string | null
         }
         Returns: undefined
+      }
+      shift_trip_dates: {
+        Args: { p_new_start: string; p_trip_id: string }
+        Returns: string
       }
     }
     Enums: {

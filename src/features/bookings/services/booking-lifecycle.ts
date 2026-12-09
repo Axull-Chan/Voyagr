@@ -65,10 +65,22 @@ export function bookedPatch(record: BookingRecord): TablesUpdate<"hotel_bookings
 }
 
 /** A live booking in sandbox mode would mean the key check failed somewhere. Never silent. */
-export async function warnIfNotSandbox(cfg: EnabledBookingConfig, record: BookingRecord, row: BookingRow) {
+/**
+ * The provider marks every booking `sandbox: true|false`. A mismatch with our
+ * mode is reported loudly in either direction: a real booking made in test mode
+ * (someone may be charged), or a test booking made in live mode (someone thinks
+ * they have a room and doesn't).
+ */
+export async function warnIfModeMismatch(cfg: EnabledBookingConfig, record: BookingRecord, row: BookingRow) {
+  if (record.sandbox === null) return
   if (cfg.mode === "sandbox" && record.sandbox === false) {
     await reportBookingError(new Error("LiteAPI returned a NON-sandbox booking in sandbox mode"), "not-sandbox", {
       row: { ...row, booking_id: record.bookingId },
+    })
+  } else if (cfg.mode === "live" && record.sandbox === true) {
+    await reportBookingError(new Error("LiteAPI returned a SANDBOX booking in live mode"), "not-sandbox", {
+      row: { ...row, booking_id: record.bookingId },
+      qualifier: "live",
     })
   }
 }
@@ -138,7 +150,7 @@ export async function settlePendingBooking(
   }
   if (!found) return { kind: "unknown", lookupFailed: false }
 
-  await warnIfNotSandbox(deps.cfg, found, row)
+  await warnIfModeMismatch(deps.cfg, found, row)
   if (from === "booking") await transition(deps.service, userId, bookingId, "booking", { status: "pending_confirmation" })
   if (found.status === "CONFIRMED") {
     if (await transition(deps.service, userId, bookingId, "pending_confirmation", bookedPatch(found))) {

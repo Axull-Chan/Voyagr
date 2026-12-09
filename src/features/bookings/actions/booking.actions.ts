@@ -25,21 +25,41 @@ import {
   prebookFailureMessage,
 } from "@/features/bookings/services/book-outcome"
 import {
-  bookRoomSchema,
   bookingIdSchema,
+  guestDetailsSchema,
   searchHotelsSchema,
   selectRoomSchema,
-  type BookRoomInput,
+  type GuestDetailsInput,
   type SearchHotelsInput,
   type SelectRoomInput,
 } from "@/features/bookings/schemas/booking.schemas"
+import {
+  BOOKING_DISABLED,
+  CROSS_MODE_MESSAGES,
+  canContinueBooking,
+  canStartNewBooking,
+  cancelPlan,
+  sameModeOrError,
+} from "@/lib/bookings/booking-access"
+import { consumeBookingRate, type BookingRateKind } from "@/lib/bookings/booking-rate"
 import { applyCancelledStay } from "@/features/bookings/services/apply-booking"
 import * as lifecycle from "@/features/bookings/services/booking-lifecycle"
 import { reportBookingError } from "@/features/bookings/services/report-booking"
 import type { Json, Tables, TablesUpdate } from "@/types/database.types"
 
 /**
- * Hotel booking server actions (Phase 2: sandbox only).
+ * Hotel booking server actions.
+ *
+ * Checkout (Phase 6): price check (prebook, which also opens the payment and
+ * stores its transaction id) -> accept a changed price -> save the lead guest ->
+ * the traveller pays in the Stripe form in their browser -> complete (book with
+ * that transaction). The Stripe client secret is returned to the paying
+ * browser only and never stored or logged.
+ *
+ * Which steps run under which configuration is decided in `booking-access.ts`:
+ * new bookings need booking enabled and accepting new ones (kill switch,
+ * payment form configured); anything already under way only needs booking
+ * enabled; a row is only ever sent to the provider in its own mode.
  *
  * Who may do what: the traveller is identified from their own session, and
  * every booking read or write is scoped to that user id — never to an id from
@@ -61,8 +81,6 @@ import type { Json, Tables, TablesUpdate } from "@/types/database.types"
 type BookingRow = Tables<"hotel_bookings">
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
-const DISABLED = "Hotel booking isn't available right now."
-
 async function requireUser() {
   const supabase = await createClient()
   const {
@@ -72,9 +90,31 @@ async function requireUser() {
   return { supabase, user: error ? null : user }
 }
 
-function enabledConfig(): EnabledBookingConfig | null {
+type Gate<T> = { ok: true; cfg: T } | { ok: false; error: string }
+
+/** Booking on and accepting new bookings (kill switch off, payment form configured). */
+function newBookingConfig(): Gate<EnabledBookingConfig> {
   const cfg = bookingConfig()
-  return cfg.enabled ? cfg : null
+  const access = canStartNewBooking(cfg)
+  return access.ok && cfg.enabled ? { ok: true, cfg } : { ok: false, error: access.ok ? BOOKING_DISABLED : access.error }
+}
+
+/** Booking on: enough to finish, check or cancel something already under way. */
+function continuingConfig(): Gate<EnabledBookingConfig> {
+  const cfg = bookingConfig()
+  const access = canContinueBooking(cfg)
+  return access.ok && cfg.enabled ? { ok: true, cfg } : { ok: false, error: access.ok ? BOOKING_DISABLED : access.error }
+}
+
+/**
+ * Spends one search or price-check slot. Over the limit -> the traveller's
+ * message. The limiter itself failing is reported and the request goes ahead.
+ */
+async function rateLimited(supabase: Awaited<ReturnType<typeof createClient>>, kind: BookingRateKind): Promise<string | null> {
+  const decision = await consumeBookingRate(supabase, kind)
+  if (!decision.allowed) return decision.message
+  if ("failedOpen" in decision) await reportBookingError(decision.error, "rate-limit", { qualifier: kind })
+  return null
 }
 
 // Thin bindings of the shared, session-free lifecycle helpers to the
@@ -115,8 +155,9 @@ async function tripCentre(supabase: Awaited<ReturnType<typeof createClient>>, tr
 export async function searchHotelsAction(input: SearchHotelsInput): Promise<Result<{ hotels: HotelResult[]; currency: string }>> {
   const parsed = searchHotelsSchema.safeParse(input)
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the search details." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
+  const gate = newBookingConfig()
+  if (!gate.ok) return gate
+  const cfg = gate.cfg
   const { supabase, user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in to search for hotels." }
 
@@ -125,6 +166,8 @@ export async function searchHotelsAction(input: SearchHotelsInput): Promise<Resu
   if (!trip) return { ok: false, error: "That trip couldn't be found." }
   const centre = await tripCentre(supabase, tripId)
   if (!centre) return { ok: false, error: "This trip has no places on the map yet, so there's nowhere to search around." }
+  const limited = await rateLimited(supabase, "search")
+  if (limited) return { ok: false, error: limited }
 
   try {
     const hotels = await searchRates(cfg, {
@@ -152,8 +195,9 @@ export async function searchHotelsAction(input: SearchHotelsInput): Promise<Resu
 export async function selectRoomAction(input: SelectRoomInput): Promise<Result<{ bookingId: string }>> {
   const parsed = selectRoomSchema.safeParse(input)
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the room details." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
+  const gate = newBookingConfig()
+  if (!gate.ok) return gate
+  const cfg = gate.cfg
   const { supabase, user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in to book a hotel." }
 
@@ -196,22 +240,40 @@ export async function selectRoomAction(input: SelectRoomInput): Promise<Result<{
 }
 
 // ---------------------------------------------------------------------------
-// Prebook -> prebooked (re-checks the live price)
+// Prebook -> prebooked (re-checks the live price and opens the payment)
 // ---------------------------------------------------------------------------
 
-export async function prebookRoomAction(
-  bookingId: string
-): Promise<Result<{ price: PrebookPriceDecision; total: number; currency: string; cancellationChanged: boolean; boardChanged: boolean }>> {
+export type PrebookRoomResult = Result<{
+  price: PrebookPriceDecision
+  total: number
+  currency: string
+  cancellationChanged: boolean
+  boardChanged: boolean
+  /** The Stripe client secret for this price check. For the paying browser only: never stored, never logged. */
+  clientSecret: string
+}>
+
+export async function prebookRoomAction(bookingId: string): Promise<PrebookRoomResult> {
   if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
-  const { user } = await requireUser()
+  const gate = newBookingConfig()
+  if (!gate.ok) return gate
+  const cfg = gate.cfg
+  const { supabase, user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in to book a hotel." }
 
   try {
     let row = await loadOwnBooking(user.id, bookingId)
     if (!row) return { ok: false, error: "That booking couldn't be found." }
-    // A fresh check of an already-prebooked room starts over from room_selected.
+    const mode = sameModeOrError(row.mode, cfg)
+    if (!mode.ok) return mode
+    if (row.status !== "room_selected" && row.status !== "prebooked") {
+      return { ok: false, error: "This booking can't be checked again. Please choose the room again." }
+    }
+    const limited = await rateLimited(supabase, "prebook")
+    if (limited) return { ok: false, error: limited }
+
+    // A fresh check of an already-prebooked room starts over from room_selected:
+    // a new prebook means a new payment, and the old one is never paid.
     if (row.status === "prebooked") {
       await transition(user.id, bookingId, "prebooked", { status: "room_selected", price_change_accepted_at: null })
       row = await loadOwnBooking(user.id, bookingId)
@@ -245,9 +307,13 @@ export async function prebookRoomAction(
       return { ok: false, error: "The hotel quoted a different currency. Please search again." }
     }
 
+    // The provider is explicit that the (prebookId, transactionId) pair can't be
+    // fetched again, so both are stored in the same write, before the browser
+    // ever sees the payment form.
     const moved = await transition(user.id, bookingId, "room_selected", {
       status: "prebooked",
       prebook_id: result.prebookId,
+      payment_transaction_id: result.payment.transactionId,
       prebook_total: result.total,
       price_change_accepted_at: null,
       room_name: result.roomName ?? row.room_name,
@@ -263,6 +329,7 @@ export async function prebookRoomAction(
       currency: result.currency,
       cancellationChanged: result.cancellationChanged,
       boardChanged: result.boardChanged,
+      clientSecret: result.payment.secretKey,
     }
   } catch (error) {
     await reportBookingError(error, "prebook", { severity: "error", qualifier: "internal" })
@@ -272,9 +339,15 @@ export async function prebookRoomAction(
 
 export async function acceptPriceChangeAction(bookingId: string): Promise<Result> {
   if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
+  const gate = newBookingConfig()
+  if (!gate.ok) return gate
   const { user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in." }
   try {
+    const row = await loadOwnBooking(user.id, bookingId)
+    if (!row) return { ok: false, error: "That booking couldn't be found." }
+    const mode = sameModeOrError(row.mode, gate.cfg)
+    if (!mode.ok) return mode
     const ok = await transition(user.id, bookingId, "prebooked", { price_change_accepted_at: new Date().toISOString() })
     return ok ? { ok: true } : { ok: false, error: "This price check is no longer current. Check the room again." }
   } catch (error) {
@@ -284,29 +357,37 @@ export async function acceptPriceChangeAction(bookingId: string): Promise<Result
 }
 
 // ---------------------------------------------------------------------------
-// Book -> booking -> booked | pending_confirmation | failed | room_selected
+// Lead guest (saved before paying, so the return page can finish the booking)
 // ---------------------------------------------------------------------------
 
-export type BookRoomResult = Result<{ status: BookingStatus; message: string }>
-
-export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResult> {
-  const parsed = bookRoomSchema.safeParse(input)
+export async function saveGuestDetailsAction(input: GuestDetailsInput): Promise<Result> {
+  const parsed = guestDetailsSchema.safeParse(input)
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the guest details." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
+  const gate = newBookingConfig()
+  if (!gate.ok) return gate
   const { user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in to book a hotel." }
   const { bookingId, guest } = parsed.data
-
-  let row: BookingRow | null
   try {
-    row = await loadOwnBooking(user.id, bookingId)
+    const row = await loadOwnBooking(user.id, bookingId)
+    if (!row) return { ok: false, error: "That booking couldn't be found." }
+    const mode = sameModeOrError(row.mode, gate.cfg)
+    if (!mode.ok) return mode
+    const blocked = blockedReason(row)
+    if (blocked) return { ok: false, error: blocked }
+    const saved = await transition(user.id, bookingId, "prebooked", {
+      guest_first_name: guest.firstName,
+      guest_last_name: guest.lastName,
+      guest_email: guest.email,
+    })
+    return saved ? { ok: true } : { ok: false, error: "This price check is no longer current. Check the room again." }
   } catch (error) {
-    await reportBookingError(error, "book", { severity: "error", qualifier: "read" })
-    return { ok: false, error: "We couldn't start the booking. Please try again." }
+    await reportBookingError(error, "save-guest", { alsoRedact: [guest.firstName, guest.lastName, guest.email] })
+    return { ok: false, error: "We couldn't save the guest details. Please try again." }
   }
-  if (!row) return { ok: false, error: "That booking couldn't be found." }
+}
 
+function blockedReason(row: BookingRow): string | null {
   const blocked = bookBlockedReason(
     {
       status: row.status as BookingStatus,
@@ -317,25 +398,70 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
     },
     new Date()
   )
-  if (blocked) return { ok: false, error: BOOK_BLOCK_MESSAGES[blocked] }
+  return blocked ? BOOK_BLOCK_MESSAGES[blocked] : null
+}
 
-  // The compare-and-set that makes a double click harmless: only one request
+// ---------------------------------------------------------------------------
+// Complete: after the traveller paid -> booking -> booked | pending_confirmation | failed | room_selected
+// ---------------------------------------------------------------------------
+
+export type BookRoomResult = Result<{ status: BookingStatus; message: string }>
+
+const PAYMENT_NOT_COMPLETED_MESSAGE = "Your payment didn't go through, so nothing was booked or charged. Please try again."
+
+/**
+ * Books a room the traveller has paid for in the Stripe form. Called from the
+ * page the bank returns them to (or straight after the form when no redirect
+ * was needed). Deliberately NOT stopped by the kill switch: the payment has
+ * already been authorised, and refusing here would leave a hold on their card
+ * with no booking. A second call (a reload, a double redirect) finds the row
+ * no longer `prebooked` and changes nothing.
+ */
+export async function completeBookingAction(bookingId: string): Promise<BookRoomResult> {
+  if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
+  const gate = continuingConfig()
+  if (!gate.ok) return gate
+  const cfg = gate.cfg
+  const { user } = await requireUser()
+  if (!user) return { ok: false, error: "You need to be signed in to book a hotel." }
+
+  let row: BookingRow | null
+  try {
+    row = await loadOwnBooking(user.id, bookingId)
+  } catch (error) {
+    await reportBookingError(error, "book", { severity: "error", qualifier: "read" })
+    return { ok: false, error: "We couldn't start the booking. Please try again." }
+  }
+  if (!row) return { ok: false, error: "That booking couldn't be found." }
+  const mode = sameModeOrError(row.mode, cfg)
+  if (!mode.ok) return mode
+  if (row.status !== "prebooked") {
+    // Already on its way (another tab, a reload): report where it is.
+    return { ok: true, status: row.status as BookingStatus, message: row.status === "booked" ? "Booked." : STILL_CONFIRMING }
+  }
+  const blocked = blockedReason(row)
+  if (blocked) return { ok: false, error: blocked }
+  if (!row.prebook_id || !row.payment_transaction_id) {
+    return { ok: false, error: "This checkout has no payment attached. Check the room's price again." }
+  }
+  if (!row.guest_first_name || !row.guest_last_name || !row.guest_email) {
+    return { ok: false, error: "Add the lead guest's details first." }
+  }
+  const holder = { firstName: row.guest_first_name, lastName: row.guest_last_name, email: row.guest_email }
+
+  // The compare-and-set that makes a double call harmless: only one request
   // moves prebooked -> booking; the other updates nothing and stops here.
-  const claimed = await transition(user.id, bookingId, "prebooked", {
-    status: "booking",
-    guest_first_name: guest.firstName,
-    guest_last_name: guest.lastName,
-    guest_email: guest.email,
-  }).catch(() => false)
+  const claimed = await transition(user.id, bookingId, "prebooked", { status: "booking" }).catch(() => false)
   if (!claimed) return { ok: false, error: "This booking is already being processed." }
 
   try {
     const record = await book(cfg, {
-      prebookId: row.prebook_id as string,
+      prebookId: row.prebook_id,
+      transactionId: row.payment_transaction_id,
       clientReference: row.idempotency_key,
-      holder: { ...guest, phone: guest.phone ?? null },
+      holder,
     })
-    await lifecycle.warnIfNotSandbox(cfg, record, row)
+    await lifecycle.warnIfModeMismatch(cfg, record, row)
     if (record.status !== "CONFIRMED") {
       await transition(user.id, bookingId, "booking", {
         status: "failed",
@@ -352,12 +478,14 @@ export async function bookRoomAction(input: BookRoomInput): Promise<BookRoomResu
     return { ok: true, status: "booked", message: "Booked." }
   } catch (error) {
     const failure = classifyBookFailure(error)
-    await reportBookingError(error, "book", {
-      row,
-      alsoRedact: [guest.firstName, guest.lastName, guest.email, guest.phone],
-      qualifier: failure.outcome.kind,
-    })
+    await reportBookingError(error, "book", { row, qualifier: failure.outcome.kind })
 
+    if (failure.outcome.kind === "payment_not_completed") {
+      // Nothing charged, nothing booked: back to the room, to check and pay again.
+      await transition(user.id, bookingId, "booking", { status: "room_selected", price_change_accepted_at: null })
+      revalidateTrip(row.trip_id)
+      return { ok: true, status: "room_selected", message: PAYMENT_NOT_COMPLETED_MESSAGE }
+    }
     if (failure.outcome.kind === "declined") {
       await transition(user.id, bookingId, "booking", {
         status: "failed",
@@ -403,12 +531,16 @@ async function resolveOwnPending(cfg: EnabledBookingConfig, userId: string, book
 
 export async function resolvePendingBookingAction(bookingId: string): Promise<BookRoomResult> {
   if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
+  const gate = continuingConfig()
+  if (!gate.ok) return gate
   const { user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in." }
   try {
-    return await resolveOwnPending(cfg, user.id, bookingId)
+    const row = await loadOwnBooking(user.id, bookingId)
+    if (!row) return { ok: false, error: "That booking couldn't be found." }
+    const mode = sameModeOrError(row.mode, gate.cfg)
+    if (!mode.ok) return mode
+    return await resolveOwnPending(gate.cfg, user.id, bookingId)
   } catch (error) {
     await reportBookingError(error, "resolve", { severity: "error", qualifier: "internal" })
     return { ok: false, error: "We couldn't check this booking. Please try again." }
@@ -423,14 +555,22 @@ export async function cancelBookingAction(
   bookingId: string
 ): Promise<Result<{ refundAmount: number | null; cancellationFee: number | null; currency: string | null }>> {
   if (!bookingIdSchema.safeParse(bookingId).success) return { ok: false, error: "That booking couldn't be found." }
-  const cfg = enabledConfig()
-  if (!cfg) return { ok: false, error: DISABLED }
+  const gate = continuingConfig()
+  if (!gate.ok) return gate
+  const cfg = gate.cfg
   const { user } = await requireUser()
   if (!user) return { ok: false, error: "You need to be signed in." }
   try {
     const row = await loadOwnBooking(user.id, bookingId)
     if (!row || row.status !== "booked" || !row.booking_id) return { ok: false, error: "Only a confirmed booking can be cancelled." }
-    const result = await cancelBooking(cfg, row.booking_id)
+    const plan = cancelPlan(row.mode, cfg)
+    if (plan === "refuse") return { ok: false, error: CROSS_MODE_MESSAGES.liveRowInSandbox }
+    // A leftover test booking in live mode was never a real reservation, and the
+    // live key can't reach the test provider: it is closed here, with no fee.
+    const result =
+      plan === "provider"
+        ? await cancelBooking(cfg, row.booking_id)
+        : { status: "CANCELLED", cancellationFee: 0, refundAmount: null, currency: row.currency }
     if (!/^CANCEL/.test(result.status)) {
       return { ok: false, error: "The hotel didn't confirm the cancellation. Please try again." }
     }
@@ -474,6 +614,10 @@ export async function addBookingToTripAction(bookingId: string): Promise<Result>
     return { ok: false, error: "We couldn't add this booking to your trip. Please try again." }
   }
   if (!row || row.status !== "booked" || !row.trip_id) return { ok: false, error: "Only a confirmed booking can be added to a trip." }
+  const gate = continuingConfig()
+  if (!gate.ok) return gate
+  const mode = sameModeOrError(row.mode, gate.cfg)
+  if (!mode.ok) return mode
   const ok = await syncBookedToTrip(user.id, bookingId, row)
   revalidateTrip(row.trip_id)
   revalidatePath(`/trips/${row.trip_id}/stays/${bookingId}`)

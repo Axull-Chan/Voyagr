@@ -147,6 +147,7 @@ describe("labels that keep the assistant honest", () => {
     const bookingRow = {
       hotel_id: "b",
       status: "booked",
+      mode: "live",
       confirmation_code: "2Q8XK1",
       final_total: 438.2,
       currency: "EUR",
@@ -166,7 +167,7 @@ describe("labels that keep the assistant honest", () => {
       nights: 2,
       pricePerNight: null,
       isExample: false,
-      booking: { status: "booked", confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundableUntil: null, refundable: false },
+      booking: { status: "booked", test: false, confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundableUntil: null, refundable: false },
     })
     expect(JSON.stringify(stays)).not.toMatch(/ana@example.com|Ana|PROVIDER-ID/)
   })

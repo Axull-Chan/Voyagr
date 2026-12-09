@@ -22,11 +22,13 @@ export { BOOKED_STAY_SOURCE }
 
 /** The columns trip-wide reads (trip detail, chat, exports) take from `hotel_bookings`. No PII, no provider ids. */
 export const STAY_BOOKING_COLUMNS =
-  "hotel_id, status, confirmation_code, final_total, currency, refundable_until, cancellation_policy, check_in, check_out" as const
+  "hotel_id, status, mode, confirmation_code, final_total, currency, refundable_until, cancellation_policy, check_in, check_out" as const
 
 export interface StayBookingRow {
   hotel_id: string | null
   status: string
+  /** "sandbox" = a test booking: nothing was charged and no room is held. */
+  mode: string
   confirmation_code: string | null
   final_total: number | string | null
   currency: string
@@ -39,6 +41,8 @@ export interface StayBookingRow {
 /** What any surface may say about a booked stay. */
 export interface StayBookingFacts {
   status: "booked"
+  /** A test booking (made in sandbox mode): nothing was charged and no room is actually held. */
+  test: boolean
   confirmationCode: string | null
   /** Exactly what was paid, in `currency` (the booking's own currency). */
   total: number | null
@@ -70,6 +74,7 @@ export function bookingFactsForStay(hotelId: string, bookings: readonly StayBook
       : b.refundable_until !== null
   return {
     status: "booked",
+    test: b.mode === "sandbox",
     confirmationCode: b.confirmation_code,
     total: total !== null && Number.isFinite(total) ? total : null,
     currency: b.currency,
@@ -80,9 +85,10 @@ export function bookingFactsForStay(hotelId: string, bookings: readonly StayBook
   }
 }
 
-/** "Booked · 2Q8XK1" (or just "Booked" when the hotel gave no code). */
-export function bookedStayLabel(confirmationCode: string | null): string {
-  return confirmationCode ? `Booked · ${confirmationCode}` : "Booked"
+/** "Booked · 2Q8XK1" (or just "Booked" when the hotel gave no code); "Test booking · …" for a test one. */
+export function bookedStayLabel(confirmationCode: string | null, test = false): string {
+  const head = test ? "Test booking" : "Booked"
+  return confirmationCode ? `${head} · ${confirmationCode}` : head
 }
 
 /** The map popup's second line for a stay: the booking label for a booked stay, else its address. */
@@ -92,7 +98,7 @@ export function stayMarkerDetail(
 ): string | undefined {
   if (isBookedStay(hotel)) {
     const facts = bookingFactsForStay(hotel.id, bookings)
-    return bookedStayLabel(facts?.confirmationCode ?? null)
+    return bookedStayLabel(facts?.confirmationCode ?? null, facts?.test ?? false)
   }
   return hotel.address ?? undefined
 }

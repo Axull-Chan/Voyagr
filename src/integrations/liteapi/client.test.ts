@@ -5,6 +5,7 @@ import {
   VOYAGR_REF_TAG,
   book,
   cancelBooking,
+  fetchInvoicePdf,
   findBookingByReference,
   parseCancellation,
   prebook,
@@ -27,6 +28,9 @@ const cfg: EnabledBookingConfig = {
   apiKey: KEY,
   dataBase: LITEAPI_DATA_BASE,
   bookBase: LITEAPI_BOOK_BASE,
+  acceptingNew: true,
+  pausedReason: null,
+  publishableKey: "pk_test_123",
 }
 
 let fetchMock: ReturnType<typeof vi.fn>
@@ -145,7 +149,7 @@ describe("searchRates", () => {
 })
 
 describe("prebook", () => {
-  it("posts the offer to the booking host without the payment SDK and reads the three checks", async () => {
+  it("asks for a payment session with the offer, and reads the three checks and the session", async () => {
     fetchMock.mockResolvedValueOnce(
       json({
         data: {
@@ -156,14 +160,29 @@ describe("prebook", () => {
           cancellationChanged: true,
           boardChanged: false,
           roomTypes: [{ rates: [{ name: "Double", boardName: "Breakfast", cancellationPolicies: rfnPolicies }] }],
+          // Shapes from the v3 prebook reference (Dec 2026).
+          secretKey: "pi_3QxSJ8A4FXPoRk9Y14cv6f1G_secret_psA870CD4S17fSh58skN1TWaG",
+          transactionId: "tr_ct_NjePtG_-HHUDCeQ_LrTOS",
         },
       })
     )
     const r = await prebook(cfg, "offer-123")
     const c = call()
     expect(c.url.toString()).toBe(`${LITEAPI_BOOK_BASE}/rates/prebook`)
-    expect(c.body).toEqual({ offerId: "offer-123", usePaymentSdk: false })
+    expect(c.body).toEqual({ offerId: "offer-123", usePaymentSdk: true })
     expect(r).toMatchObject({ prebookId: "PB1", total: 438, priceDifferencePercent: 6, cancellationChanged: true, roomName: "Double" })
+    expect(r.payment).toEqual({
+      secretKey: "pi_3QxSJ8A4FXPoRk9Y14cv6f1G_secret_psA870CD4S17fSh58skN1TWaG",
+      transactionId: "tr_ct_NjePtG_-HHUDCeQ_LrTOS",
+    })
+  })
+
+  it("refuses a prebook that came back without a payment session, rather than booking unpaid later", async () => {
+    const base = { prebookId: "PB1", price: 438, currency: "EUR" }
+    fetchMock.mockResolvedValueOnce(json({ data: { ...base, transactionId: "tr_1" } }))
+    await expect(prebook(cfg, "offer-123")).rejects.toMatchObject({ kind: "invalid_response" })
+    fetchMock.mockResolvedValueOnce(json({ data: { ...base, secretKey: "pi_1_secret_2" } }))
+    await expect(prebook(cfg, "offer-123")).rejects.toMatchObject({ kind: "invalid_response" })
   })
 
   it("does not retry on its own, and keeps the provider's error code", async () => {
@@ -176,6 +195,7 @@ describe("prebook", () => {
 describe("book", () => {
   const req = {
     prebookId: "PB1",
+    transactionId: "tr_ct_NjePtG_-HHUDCeQ_LrTOS",
     clientReference: "11111111-2222-4333-8444-555555555555",
     holder: { firstName: "Ana", lastName: "Silva", email: "ana@example.com" },
   }
@@ -184,7 +204,7 @@ describe("book", () => {
     sandbox: true,
   }
 
-  it("sends our reference as clientReference and as a findable tag, with the sandbox payment method", async () => {
+  it("sends our reference as clientReference and as a findable tag, paid with the prebook's transaction", async () => {
     fetchMock.mockResolvedValueOnce(json(confirmed))
     const r = await book(cfg, req)
     const c = call()
@@ -193,12 +213,19 @@ describe("book", () => {
       prebookId: "PB1",
       clientReference: req.clientReference,
       customTags: { [VOYAGR_REF_TAG]: req.clientReference },
-      payment: { method: "ACC_CREDIT_CARD" },
+      payment: { method: "TRANSACTION_ID", transactionId: "tr_ct_NjePtG_-HHUDCeQ_LrTOS" },
       holder: { firstName: "Ana", lastName: "Silva", email: "ana@example.com" },
       guests: [{ occupancyNumber: 1, firstName: "Ana", lastName: "Silva", email: "ana@example.com" }],
     })
     expect(c.body.holder).not.toHaveProperty("phone")
     expect(r).toMatchObject({ bookingId: "BK1", status: "CONFIRMED", total: 438, sandbox: true, hotelConfirmationCode: "HC9" })
+  })
+
+  it("keeps the provider's description, which is what tells 'payment not completed' apart", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ error: { code: 2014, description: "payment not completed", message: "booking incomplete" } }, 400)
+    )
+    await expect(book(cfg, req)).rejects.toMatchObject({ status: 400, providerCode: "2014", providerDescription: "payment not completed" })
   })
 
   it("makes exactly one attempt even on a 5xx or a timeout — a retry could book twice", async () => {
@@ -215,11 +242,21 @@ describe("book", () => {
   })
   it("never carries the guest or our reference into an error, even when the provider echoes them", async () => {
     fetchMock.mockResolvedValueOnce(
-      json({ error: { code: 4002, message: `holder ANA SILVA <ana@example.com> invalid for ref ${req.clientReference}` } }, 400)
+      json(
+        {
+          error: {
+            code: 4002,
+            message: `holder ANA SILVA <ana@example.com> invalid for ref ${req.clientReference} txn ${req.transactionId}`,
+          },
+        },
+        400
+      )
     )
-    const error = await book(cfg, { ...req, holder: { ...req.holder, phone: "+351912345678" } }).catch((e: unknown) => e)
+    const error = await book(cfg, req).catch((e: unknown) => e)
     const text = visible(error)
-    for (const value of ["Ana", "ANA", "Silva", "SILVA", "ana@example.com", req.clientReference]) expect(text).not.toContain(value)
+    for (const value of ["Ana", "ANA", "Silva", "SILVA", "ana@example.com", req.clientReference, req.transactionId]) {
+      expect(text).not.toContain(value)
+    }
     expect(text).toContain("[redacted]")
   })
 })
@@ -269,15 +306,79 @@ describe("lookups and cancel", () => {
   })
 })
 
-describe("bookingConfig (sandbox only)", () => {
-  it("is sandbox by default with a sand_ key", () => {
-    expect(bookingConfig({ LITEAPI_API_KEY: KEY })).toMatchObject({ enabled: true, mode: "sandbox", apiKey: KEY })
+describe("bookingConfig", () => {
+  const LIVE_KEY = "prod_live-key-0123456789"
+  const sandbox = { LITEAPI_API_KEY: KEY, LITEAPI_STRIPE_PUBLISHABLE_KEY: "pk_test_abc" }
+  const live = { BOOKING_MODE: "live", VERCEL_ENV: "production", LITEAPI_API_KEY: LIVE_KEY, LITEAPI_STRIPE_PUBLISHABLE_KEY: "pk_live_abc" }
+
+  it("is sandbox by default with a sand_ key and a pk_test_ key", () => {
+    expect(bookingConfig(sandbox)).toMatchObject({ enabled: true, mode: "sandbox", apiKey: KEY, acceptingNew: true, publishableKey: "pk_test_abc" })
   })
 
-  it("refuses live mode, a missing key, and anything that isn't a sandbox key", () => {
-    expect(bookingConfig({ LITEAPI_API_KEY: KEY, BOOKING_MODE: "live" })).toMatchObject({ enabled: false })
+  it("goes live only with BOOKING_MODE=live, the production deployment, a live key and a pk_live_ key", () => {
+    expect(bookingConfig(live)).toMatchObject({ enabled: true, mode: "live", acceptingNew: true, publishableKey: "pk_live_abc" })
+    for (const vercelEnv of ["preview", "development", undefined]) {
+      expect(bookingConfig({ ...live, VERCEL_ENV: vercelEnv }), String(vercelEnv)).toMatchObject({ enabled: false })
+    }
+    expect(bookingConfig({ ...live, LITEAPI_API_KEY: KEY })).toMatchObject({ enabled: false })
+  })
+
+  it("never lets a live key run in sandbox mode, and refuses unknown modes and missing keys", () => {
+    expect(bookingConfig({ ...sandbox, LITEAPI_API_KEY: LIVE_KEY })).toMatchObject({ enabled: false })
+    expect(bookingConfig({ ...sandbox, BOOKING_MODE: "production" })).toMatchObject({ enabled: false })
     expect(bookingConfig({})).toMatchObject({ enabled: false, reason: "LITEAPI_API_KEY is not set." })
-    expect(bookingConfig({ LITEAPI_API_KEY: "prod_0123456789" })).toMatchObject({ enabled: false })
     expect(bookingConfig({ LITEAPI_API_KEY: "  " })).toMatchObject({ enabled: false })
+  })
+
+  it("pauses new bookings, but keeps booking enabled, when the payment key is missing or for the other mode", () => {
+    for (const pk of [undefined, "pk_live_abc", "sk_test_secret"]) {
+      expect(bookingConfig({ ...sandbox, LITEAPI_STRIPE_PUBLISHABLE_KEY: pk }), String(pk)).toMatchObject({
+        enabled: true,
+        acceptingNew: false,
+        publishableKey: null,
+      })
+    }
+    expect(bookingConfig({ ...live, LITEAPI_STRIPE_PUBLISHABLE_KEY: "pk_test_abc" })).toMatchObject({ enabled: true, acceptingNew: false })
+  })
+
+  it("has a kill switch that stops new bookings only", () => {
+    for (const off of ["off", "OFF", " off "]) {
+      expect(bookingConfig({ ...sandbox, BOOKING_ENABLED: off })).toMatchObject({
+        enabled: true,
+        acceptingNew: false,
+        pausedReason: "New hotel bookings are paused for now.",
+      })
+    }
+    expect(bookingConfig({ ...sandbox, BOOKING_ENABLED: "on" })).toMatchObject({ acceptingNew: true })
+  })
+})
+
+describe("the invoice (receipt)", () => {
+  const pdf = (text = "%PDF-1.7 receipt") => new Response(new TextEncoder().encode(text), { status: 200 })
+
+  it("asks the provider's invoice host for the booking's PDF, with the key it requires in the URL", async () => {
+    fetchMock.mockResolvedValueOnce(pdf())
+    const bytes = await fetchInvoicePdf(cfg, "9EjIcpy7K")
+    expect(new TextDecoder().decode(bytes)).toBe("%PDF-1.7 receipt")
+    const url = new URL(String(fetchMock.mock.calls[0]![0]))
+    expect(`${url.origin}${url.pathname}`).toBe("https://api.wlbl.cloud/v1/invoices/9EjIcpy7K")
+    expect(url.searchParams.has("attachment")).toBe(true)
+    expect(url.searchParams.get("key")).toBe(KEY)
+  })
+
+  it("never lets the key (which is in that URL) into an error", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("nope", { status: 404 }))
+    fetchMock.mockRejectedValueOnce(new TypeError(`fetch failed for https://api.wlbl.cloud/v1/invoices/X?attachment&key=${KEY}`))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error = await fetchInvoicePdf(cfg, "X").catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(IntegrationError)
+      expect(visible(error)).not.toContain(KEY)
+      expect(visible(error)).not.toContain("wlbl")
+    }
+  })
+
+  it("refuses something that isn't a PDF (an error page answered with 200)", async () => {
+    fetchMock.mockResolvedValueOnce(pdf("<html>Error</html>"))
+    await expect(fetchInvoicePdf(cfg, "X")).rejects.toMatchObject({ kind: "invalid_response" })
   })
 })

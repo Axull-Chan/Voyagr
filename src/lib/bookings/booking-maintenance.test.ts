@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import {
   ESCALATE_AFTER_HOURS,
+  LIVE_ESCALATE_AFTER_HOURS,
+  escalateAfterHours,
   GUEST_DETAILS_RETENTION_DAYS,
   isStuckBooking,
   needsStayRepair,
@@ -50,12 +52,21 @@ describe("re-checking unknown outcomes", () => {
     }
   })
 
-  it("escalates once, after 72 hours unknown", () => {
-    const old = { status: "pending_confirmation", created_at: ago(ESCALATE_AFTER_HOURS * 60), escalated_at: null }
+  it("escalates a test booking once, after 72 hours unknown", () => {
+    const old = { status: "pending_confirmation", mode: "sandbox", created_at: ago(ESCALATE_AFTER_HOURS * 60), escalated_at: null }
     expect(shouldEscalate(old, NOW)).toBe(true)
     expect(shouldEscalate({ ...old, created_at: ago(ESCALATE_AFTER_HOURS * 60 - 1) }, NOW)).toBe(false)
     expect(shouldEscalate({ ...old, escalated_at: ago(10) }, NOW)).toBe(false)
     expect(shouldEscalate({ ...old, status: "booked" }, NOW)).toBe(false)
+  })
+
+  it("escalates a live booking after 1 hour, since a real card was charged", () => {
+    expect([escalateAfterHours("sandbox"), escalateAfterHours("live")]).toEqual([72, 1])
+    // Anything that isn't plainly a test booking gets the short window.
+    expect(escalateAfterHours("")).toBe(LIVE_ESCALATE_AFTER_HOURS)
+    const live = { status: "booking", mode: "live", created_at: ago(60), escalated_at: null }
+    expect(shouldEscalate(live, NOW)).toBe(true)
+    expect(shouldEscalate({ ...live, created_at: ago(59) }, NOW)).toBe(false)
   })
 })
 
@@ -97,7 +108,7 @@ describe("stay repair", () => {
 })
 
 describe("the traveller's notice for a long-unconfirmed booking", () => {
-  const b = { status: "pending_confirmation", created_at: ago(73 * 60), hotel_name: "Casa do Rio" }
+  const b = { status: "pending_confirmation", mode: "sandbox", created_at: ago(73 * 60), hotel_name: "Casa do Rio" }
   it("appears after 72 hours, sends them to the hotel, and never calls it failed", () => {
     const notice = unconfirmedNotice(b, NOW)
     expect(notice?.short).toBe("Still unconfirmed after 3 days")
@@ -105,6 +116,12 @@ describe("the traveller's notice for a long-unconfirmed booking", () => {
     expect(`${notice?.short} ${notice?.long}`.toLowerCase()).not.toMatch(/fail|not booked|cancelled/)
     expect(unconfirmedNotice({ ...b, created_at: ago(71 * 60) }, NOW)).toBeNull()
     expect(unconfirmedNotice({ ...b, status: "booked" }, NOW)).toBeNull()
+  })
+
+  it("appears after an hour for a live booking", () => {
+    const live = { ...b, mode: "live" }
+    expect(unconfirmedNotice({ ...live, created_at: ago(60) }, NOW)?.short).toBe("Still unconfirmed after an hour")
+    expect(unconfirmedNotice({ ...live, created_at: ago(59) }, NOW)).toBeNull()
   })
 })
 

@@ -143,7 +143,8 @@ committed before the next begins — don't skip ahead without the user's go-ahea
   Since then: `add_hotel_bookings` (2026-11-25, version `20261125045114`) and
   `revoke_hotel_bookings_extra_grants` (2026-11-25), and `link_expenses_to_hotel_bookings`
   (2026-12-01, version `20261201094110`), and `booking_maintenance` (2026-12-02, version
-  `20261202095454`) — see "Hotel booking" below.
+  `20261202095454`), and `booking_payments_and_rate_limits` (2026-12-09, version `20261209091811`)
+  — see "Hotel booking" below.
   Before applying the first, the live `duplicate_trip` was found to differ from the
   repo **only in comments** (stripped when first applied; the 139 code lines hash
   identically), so restating it changed nothing but the intended booking rule.
@@ -2515,3 +2516,77 @@ Live payment and live keys are **Phase 6**, gated on the user's explicit go-ahea
   ordered by age, fine at this scale; `unconfirmedNotice` is computed in a client component
   at render, so a page open across the 72-hour mark could differ between server and browser
   render (a hydration warning, nothing worse).
+
+**Phase 6 — payment and live-mode guards (built in sandbox, Dec 2026; migration applied 2026-12-09).**
+Decisions (user): Stripe Elements directly; receipts download-only; 60 searches / 20 prebooks per user per
+hour in the database; `BOOKING_ENABLED=off` stops new bookings only; live unconfirmed bookings escalate after
+1 hour; live keys and `BOOKING_MODE=live` wait for sandbox tests, browser walkthroughs and the user's Nuitée
+dashboard check of `/terms`.
+- **Checkout flow** (checked against docs.nuitee.com "User payment with Stripe SDK", Dec 2026): prebook with
+  `usePaymentSdk: true` returns `secretKey` (Stripe client secret) + `transactionId`; the parser requires both.
+  The transaction id is stored in the same write that moves the row to `prebooked` (the pair can't be fetched
+  again); the client secret goes to the paying browser only (`prebookRoomAction` result, React state) and is
+  never stored or logged. The form (`payment-step.tsx`) saves the lead guest (`saveGuestDetailsAction`; no
+  phone any more), then calls `stripe.confirmPayment` with `redirect: "if_required"`. 3-D Secure returns to
+  `/trips/:id/stays/:bookingId?payment=return&…`, where `usePaymentReturn` asks Stripe for the intent status
+  (`payment-return.ts`: succeeded/requires_capture -> book; processing -> wait and keep the URL so a reload
+  re-checks; requires_* / canceled -> retry with the same secret) and strips Stripe's parameters.
+  `completeBookingAction` (replaces `bookRoomAction`) books with `payment: {method: "TRANSACTION_ID"}`;
+  `ACC_CREDIT_CARD` is gone. After a reload with no secret, "Continue to payment" re-prebooks.
+- **Error codes:** `2001` with 409/503 means "in progress / retry" -> unknown (pending + lookup), never failed;
+  `4012` (410) declined; `2014` whose `error.description` says "payment not completed" -> back to
+  `room_selected` (nothing charged); any other `2014` unknown. `IntegrationError.providerDescription` carries it.
+- **Config** (`bookingConfig`): sandbox needs a `sand_` key; live needs `BOOKING_MODE=live` AND
+  `VERCEL_ENV=production` AND a non-`sand_` key. `LITEAPI_STRIPE_PUBLISHABLE_KEY` must be `pk_test_`/`pk_live_`
+  for the mode, else new bookings pause. The access rules are pure, in `src/lib/bookings/booking-access.ts`:
+  new bookings (search, select, prebook, accept price, save guest) need `acceptingNew`; completing a payment
+  already made, resolve, cancel, add to trip, receipts and the job need only `enabled`. Every provider call
+  checks the row's `mode` against the config (previews share production's database and are always sandbox).
+  A leftover *test* booking in live mode is cancelled locally with no fee (`cancelPlan`), so it can't block
+  deleting its trip forever. `warnIfModeMismatch` reports when the provider's `sandbox` flag disagrees with
+  our mode, in either direction.
+- **Rate limits:** `consume_booking_rate(kind)` (limits hard-coded in SQL, `auth.uid()` only, advisory lock),
+  called through the user's client before search and prebook. A test pins `BOOKING_RATE_LIMITS` to the
+  migration. It fails open (reported as `booking:rate-limit`) when the limiter itself is broken.
+- **Receipts:** `/trips/:id/stays/:bookingId/invoice` proxies `GET https://api.wlbl.cloud/v1/invoices/{bookingId}
+  ?attachment&key=…`. The key is in the URL, so this is server-only: errors are built from fixed text, never
+  the URL, and the body must start `%PDF-`. The PDF export points to the booking page for the receipt and
+  doesn't load the provider's booking id (`STAY_BOOKING_COLUMNS` still has no provider ids).
+- **Test bookings** stay labelled: `mode` is now in `STAY_BOOKING_COLUMNS`, `BookingSummary` and
+  `CheckoutBooking`. They get `TestBookingBadge` on checkout and in the Stays panel, "Test booking · code" in the
+  map popup, "TEST booking … not a real reservation" for the assistant, "(test - nothing was charged)" in the
+  PDF, `booking.test` in the JSON export, and "Total (not charged)" in place of "Paid". `SandboxNotice` shows
+  only while the deployment is in sandbox mode.
+- **Stripe.js** is imported from `@stripe/stripe-js/pure`, so it loads only when the payment form (or a returning
+  payment check) needs it; the default entry injects the script on import. The fields are themed from the app's
+  tokens, read as hex through a canvas (Stripe can't see CSS variables or parse oklch), with 2px corners and
+  44px inputs; `next-themes`' `resolvedTheme` triggers a re-read. Privacy (dated 5 Dec) covers Stripe, its
+  cookies and the stored payment reference. The Terms' final "before real bookings" paragraph is unchanged,
+  pending the user's Nuitée check.
+- **Migration `20261205090000_booking_payments_and_rate_limits.sql`** (applied live 2026-12-09 as version
+  `20261209091811`; `hotel_bookings` had 0 rows, so the new guard could not affect existing data): adds
+  `payment_transaction_id` and `hotel_bookings_payment_guard` (a row can't move to `booking` without a
+  transaction id, and the id can't change once booking has started). Also adds `booking_rate_events` (RLS on,
+  no policy, all privileges revoked, the sequence included) and `consume_booking_rate`. Verified from the catalog
+  afterwards: the nullable text column; `hotel_bookings_payment_guard` enabled beside the two earlier triggers
+  (SECURITY INVOKER, `search_path=public`); `booking_rate_events` RLS on, no policy, no table or sequence
+  privileges for `anon`/`authenticated`, 0 rows; `consume_booking_rate(text) returns jsonb` SECURITY DEFINER,
+  `search_path=public`, executable by `authenticated` (and `service_role`), not `anon` or PUBLIC; `hotel_bookings`
+  still has only the select-own policy. Security advisors afterwards: the earlier findings plus exactly two new,
+  expected ones, INFO "RLS enabled, no policy" on `booking_rate_events` and WARN "Signed-in users can execute
+  SECURITY DEFINER function" for `consume_booking_rate` (same reasoning as `consume_ai_quota`: it must count rows
+  the caller can't write, takes no user id and uses `auth.uid()` only). `database.types.ts` was regenerated
+  from the live schema; the only hand-kept part is `report_error`'s nullable arguments (the generator marks them
+  non-null; a comment in the file says so — re-apply it after any regeneration). Tested on a throwaway local
+  Postgres 16: 28 new scenarios plus the earlier 38/22/19 suites (their `.p6` copies set a transaction id
+  before `booking`), with all 12 SQL mutations caught. A single-session test can't show the advisory lock works.
+- **Tested:** 790 unit tests. All 35 TypeScript mutations were caught; three slipped through at first (prebook
+  missing only the transaction id, the `usePaymentSdk` flag, scrubbing the transaction id from reports) and
+  were caught once the tests were strengthened. A temporary probe page (since deleted) rendered the checkout in
+  a production build at 375 and 1280 px in the booked, prebooked, room-selected, paused and pending states:
+  no console errors, no overflow, and no Stripe request at rest. The return path with `redirect_status`
+  failed, processing and succeeded behaved as described above; succeeded sent exactly one server action.
+- **Not verified:** the Payment Element itself (it needs a real prebook secret and the sandbox `pk_test_` key),
+  3-D Secure, the invoice endpoint (its host isn't reachable from the build container), anything with a
+  signed-in user, and the server actions against the database. The actions aren't unit-tested; the pure rules
+  they call are.

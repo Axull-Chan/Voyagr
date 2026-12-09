@@ -7,9 +7,10 @@
  *    are re-checked with the provider on a backoff: 10 min, 20, 40, 80, 160,
  *    then every 6 hours. A booking is never marked failed unless the provider
  *    says so.
- *  - **Escalation:** still unknown `ESCALATE_AFTER_HOURS` after the booking was
- *    started -> one error report, and the checkout page tells the traveller to
- *    contact the hotel before booking elsewhere.
+ *  - **Escalation:** still unknown `escalateAfterHours(mode)` after the booking
+ *    was started (1 hour for a live booking, where a real card was charged; 72
+ *    for a test booking) -> one error report, and the checkout page tells the
+ *    traveller to contact the hotel before booking elsewhere.
  *  - **Retention:** the guest's name and email are cleared
  *    `GUEST_DETAILS_RETENTION_DAYS` after check-out (booked) or after the
  *    booking ended (cancelled / failed). In-flight bookings keep them.
@@ -18,7 +19,10 @@
 export const STUCK_BOOKING_MINUTES = 5
 export const RECHECK_BASE_MINUTES = 10
 export const RECHECK_MAX_MINUTES = 6 * 60
+/** Test bookings: nobody paid, so there is no hurry. */
 export const ESCALATE_AFTER_HOURS = 72
+/** Live bookings: a real card was charged, so a person looks within the hour. */
+export const LIVE_ESCALATE_AFTER_HOURS = 1
 export const GUEST_DETAILS_RETENTION_DAYS = 30
 
 /** Per run, so one run stays well inside the route's time limit and the provider's rate limits. */
@@ -60,14 +64,19 @@ export function recheckDue(row: UnknownOutcomeRow, now: Date): boolean {
   return now.getTime() - last >= recheckDelayMinutes(row.recheck_attempts) * MINUTE
 }
 
-/** Unknown for longer than the escalation window. */
-export function isOverdue(row: Pick<UnknownOutcomeRow, "created_at">, now: Date): boolean {
+/** The escalation window for a booking's mode. Anything not plainly a test booking gets the live window. */
+export function escalateAfterHours(mode: string): number {
+  return mode === "sandbox" ? ESCALATE_AFTER_HOURS : LIVE_ESCALATE_AFTER_HOURS
+}
+
+/** Unknown for longer than the escalation window for its mode. */
+export function isOverdue(row: { created_at: string; mode: string }, now: Date): boolean {
   const t = Date.parse(row.created_at)
-  return !Number.isNaN(t) && now.getTime() - t >= ESCALATE_AFTER_HOURS * 60 * MINUTE
+  return !Number.isNaN(t) && now.getTime() - t >= escalateAfterHours(row.mode) * 60 * MINUTE
 }
 
 export function shouldEscalate(
-  row: Pick<UnknownOutcomeRow, "status" | "created_at"> & { escalated_at: string | null },
+  row: Pick<UnknownOutcomeRow, "status" | "created_at"> & { mode: string; escalated_at: string | null },
   now: Date
 ): boolean {
   return (row.status === "pending_confirmation" || row.status === "booking") && row.escalated_at === null && isOverdue(row, now)

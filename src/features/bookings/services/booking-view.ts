@@ -1,6 +1,6 @@
 import { formatCurrency, tripDurationDays } from "@/lib/trips/trip-domain"
 import { prebookPriceDecision, type BookingStatus } from "@/lib/bookings/booking-state"
-import { ESCALATE_AFTER_HOURS, isOverdue } from "@/lib/bookings/booking-maintenance"
+import { escalateAfterHours, isOverdue } from "@/lib/bookings/booking-maintenance"
 
 /**
  * Every word the booking screens say about money, dates, cancellation and
@@ -88,7 +88,7 @@ const STATUS_VIEWS: Record<BookingStatus, StatusView> = {
   prebooked: {
     label: "Price checked",
     tone: "neutral",
-    description: "The hotel has confirmed this price. Add the guest's details to book.",
+    description: "The hotel has confirmed this price. Add the lead guest and pay to book.",
     inCheckout: true,
   },
   booking: {
@@ -139,16 +139,17 @@ export function bookingStatusView(status: string): StatusView {
  * the one party who can answer, the hotel.
  */
 export function unconfirmedNotice(
-  b: { status: string; created_at: string; hotel_name: string },
+  b: { status: string; created_at: string; hotel_name: string; mode: string },
   now: Date = new Date()
 ): { short: string; long: string } | null {
   if (b.status !== "pending_confirmation" && b.status !== "booking") return null
   if (!isOverdue(b, now)) return null
-  const days = Math.floor(ESCALATE_AFTER_HOURS / 24)
+  const hours = escalateAfterHours(b.mode)
+  const span = hours >= 48 ? `${Math.floor(hours / 24)} days` : hours === 1 ? "an hour" : `${hours} hours`
   return {
-    short: `Still unconfirmed after ${days} days`,
+    short: `Still unconfirmed after ${span}`,
     long:
-      `We still haven't had an answer about this booking after ${days} days, and we keep checking. ` +
+      `We still haven't had an answer about this booking after ${span}, and we keep checking. ` +
       `Before you book this stay anywhere else, contact ${b.hotel_name} directly and ask whether they hold a ` +
       "reservation in the lead guest's name for these dates.",
   }

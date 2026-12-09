@@ -231,7 +231,7 @@ export function stayLine(stay: ChatItinerarySnapshot["stays"][number], currency:
         ? `free cancellation until ${utcStamp(b.refundableUntil)}`
         : "refundable (no deadline given)"
     const parts = [
-      "BOOKED reservation",
+      b.test ? "TEST booking made in test mode (nothing was charged and no room is actually held; not a real reservation)" : "BOOKED reservation",
       b.confirmationCode ? `confirmation ${b.confirmationCode}` : "no confirmation code given",
       nights,
       b.total !== null ? `paid exactly ${money(b.total, b.currency)}` : "paid total not available",

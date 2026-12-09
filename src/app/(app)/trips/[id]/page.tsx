@@ -29,6 +29,7 @@ import { getTripBookings } from "@/features/bookings/queries/bookings"
 import { showInStaysPanel } from "@/features/bookings/services/booking-view"
 import { stayMarkerDetail } from "@/lib/bookings/booked-stay"
 import { bookingConfig } from "@/lib/config/providers"
+import { canStartNewBooking } from "@/lib/bookings/booking-access"
 import { TripActionsMenu } from "@/features/trips/components/detail/trip-actions-menu"
 import { GenerateItineraryButton } from "@/features/trips/components/detail/generate-itinerary-button"
 import { TripSources } from "@/features/trips/components/detail/trip-sources"
@@ -80,7 +81,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
     bookings,
   ] = await Promise.all([getTripDetail(id), getTripChatHistory(id), getTripBookings(id)])
   // Booking needs the feature on and dates to book against.
-  const canBook = bookingConfig().enabled && Boolean(trip.start_date && trip.end_date) && trip.status !== "generating"
+  const canBook = canStartNewBooking(bookingConfig()).ok && Boolean(trip.start_date && trip.end_date) && trip.status !== "generating"
 
   // The traveller's own currency, for converting a foreign budget back.
   const supabase = await createClient()

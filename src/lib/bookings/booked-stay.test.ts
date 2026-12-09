@@ -12,6 +12,7 @@ import { tripStartPoint } from "@/lib/trips/feasibility"
 import { convertedTotalNote } from "@/features/bookings/services/booking-view"
 
 const booked: StayBookingRow = {
+  mode: "live",
   hotel_id: "h-booked",
   status: "booked",
   confirmation_code: "2Q8XK1",
@@ -53,6 +54,9 @@ describe("booking facts for a stay", () => {
 describe("map popup", () => {
   it("labels a booked stay with its confirmation code, a planned stay with its address", () => {
     expect(stayMarkerDetail({ id: "h-booked", source: "booking", address: "Rua 1" }, [booked])).toBe("Booked · 2Q8XK1")
+    expect(stayMarkerDetail({ id: "h-booked", source: "booking", address: "Rua 1" }, [{ ...booked, mode: "sandbox" }])).toBe(
+      "Test booking · 2Q8XK1"
+    )
     expect(stayMarkerDetail({ id: "h-booked", source: "booking", address: "Rua 1" }, [])).toBe("Booked")
     expect(stayMarkerDetail({ id: "p", source: "opentripmap", address: "Rua 2" }, [booked])).toBe("Rua 2")
     expect(bookedStayLabel(null)).toBe("Booked")

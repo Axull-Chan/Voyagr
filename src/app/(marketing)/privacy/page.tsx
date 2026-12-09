@@ -18,7 +18,7 @@ export default function PrivacyPage() {
     <LegalPage
       title="Privacy Policy"
       summary="Voyagr is a portfolio project, not a company. This page says plainly what the app stores, who else sees it, and how to get it removed."
-      updated="1 December 2026"
+      updated="5 December 2026"
     >
       <LegalSection id="who" heading="Who runs this">
         <p>
@@ -69,9 +69,12 @@ export default function PrivacyPage() {
             keeps a record of it: the hotel, room, dates, number of guests,
             price, cancellation terms, the booking&rsquo;s status and its
             confirmation code, plus the lead guest&rsquo;s first name, last
-            name and email address as typed into the booking form. A phone
-            number, if you give one, is passed to the booking provider and
-            not stored. Card details never reach the app.
+            name and email address as typed into the booking form. The booking
+            form doesn&rsquo;t ask for a phone number. Card details never
+            reach the app: they are typed into Stripe&rsquo;s own payment
+            fields (see below). The app stores the provider&rsquo;s reference
+            for the payment, so the booking can be completed, but no card
+            number, expiry date or security code.
           </li>
           <li>
             <strong>Usage counters.</strong> Each trip generation and each
@@ -116,6 +119,13 @@ export default function PrivacyPage() {
             lose it, and the guest nationality you last chose in a hotel
             search. None of these identify you and none leave your browser
             except the sidebar cookie, which is sent back to this site.
+          </li>
+          <li>
+            <strong>Payment (checkout page only).</strong> When the payment
+            form loads, Stripe sets its own cookies and collects device
+            signals to detect fraud. They are needed to take the payment and
+            are covered by Stripe&rsquo;s privacy policy; no other page loads
+            Stripe.
           </li>
         </ul>
         <p>
@@ -181,13 +191,30 @@ export default function PrivacyPage() {
             hotel search sends the trip&rsquo;s location, your dates, the
             number of adults, children&rsquo;s ages and the lead
             guest&rsquo;s nationality. Booking sends the lead guest&rsquo;s
-            first and last name, email address and, if given, phone number.
+            first and last name and email address, and the reference of the
+            payment you made. Receipts are downloaded from the provider
+            through the app, so the provider sees the request but not your
+            browser.
             For a real booking the provider passes these to the hotel, which
             needs them to hold the room. Nuit&eacute;e&rsquo;s documentation
             describes it as processing this data on the app&rsquo;s behalf,
             under EU data-protection law (Ireland).{" "}
             <strong>At the moment bookings run in the provider&rsquo;s test
-            mode:</strong> nothing is charged and no card is involved.
+            mode:</strong> nothing is charged, real cards are refused, and
+            only Stripe&rsquo;s published test card numbers work.
+          </li>
+          <li>
+            <strong>Stripe</strong> processes the payment for a booking, on
+            the booking provider&rsquo;s Stripe account (the provider, not
+            Voyagr, is the seller of record for the charge). The payment
+            form&rsquo;s card fields are Stripe&rsquo;s own: they and
+            Stripe&rsquo;s script (<code>js.stripe.com</code>) load in your
+            browser only on the checkout page, and what you type in them goes
+            straight to Stripe, which also sees your IP address and device
+            details and sets its own cookies to prevent fraud. Your bank may
+            ask you to confirm the payment (3-D Secure), which can take you
+            to its page and back. The lead guest&rsquo;s name and email are
+            sent with the payment as billing details.
           </li>
           <li>
             <strong>Hotel photos</strong> in search results are loaded by

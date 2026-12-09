@@ -16,6 +16,8 @@ import {
   unconfirmedNotice,
 } from "@/features/bookings/services/booking-view"
 import { isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
+import { isTestBooking } from "@/lib/bookings/booking-access"
+import { TestBookingBadge } from "@/features/bookings/components/sandbox-notice"
 import { convert, type ConversionTable } from "@/services/currency-service"
 
 /**
@@ -146,6 +148,7 @@ function BookingEntry({
             Booked
           </Badge>
         ) : null}
+        {isTestBooking(booking.mode) ? <TestBookingBadge className="shrink-0" /> : null}
       </div>
       {booking.status === "booked" ? (
         <>

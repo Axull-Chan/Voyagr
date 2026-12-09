@@ -64,18 +64,17 @@ export type SelectRoomInput = z.input<typeof selectRoomSchema>
 
 export const bookingIdSchema = z.string().uuid()
 
-export const bookRoomSchema = z.object({
+/**
+ * The lead guest, saved before the payment form is submitted so the booking can
+ * be completed on the page the bank sends the traveller back to. No phone: the
+ * provider describes it as "if available", and not asking means not storing it.
+ */
+export const guestDetailsSchema = z.object({
   bookingId: bookingIdSchema,
   guest: z.object({
     firstName: z.string().trim().min(1, "Enter a first name.").max(60),
     lastName: z.string().trim().min(1, "Enter a last name.").max(60),
     email: z.string().trim().email("Enter a valid email.").max(200),
-    phone: z
-      .string()
-      .trim()
-      .regex(/^\+?[0-9 ()-]{6,24}$/, "Enter a valid phone number.")
-      .nullable()
-      .optional(),
   }),
 })
-export type BookRoomInput = z.input<typeof bookRoomSchema>
+export type GuestDetailsInput = z.input<typeof guestDetailsSchema>

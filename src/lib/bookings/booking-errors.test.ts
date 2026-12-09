@@ -23,6 +23,7 @@ const ROW = {
   provider_hotel_id: "lp1a2b3",
   confirmation_code: "2Q8XK1",
   idempotency_key: "0f1e2d3c-4b5a-4968-8776-655443322110",
+  payment_transaction_id: "tr_ct_K5NdYC5eG-o4x66FhghMR",
 }
 
 describe("booking error contexts", () => {
@@ -59,7 +60,7 @@ describe("scrubbing a booking error", () => {
   it("removes the guest's details and every provider id, also from the cause and stack", () => {
     const cause = new Error(`holder ${ROW.guest_email} rejected for prebook ${ROW.prebook_id}`)
     const error = new Error(`Booking ${ROW.booking_id} for Ana SILVA (ref ${ROW.idempotency_key}) failed`, { cause })
-    error.stack = `Error: ${ROW.confirmation_code} at book (${ROW.rate_id})`
+    error.stack = `Error: ${ROW.confirmation_code} at book (${ROW.rate_id}) paid by ${ROW.payment_transaction_id}`
     const scrubbed = scrubBookingError(error, bookingSensitiveValues(ROW))
     const text = `${scrubbed.message}\n${scrubbed.stack}`
     for (const value of Object.values(ROW)) expect(text).not.toContain(value)

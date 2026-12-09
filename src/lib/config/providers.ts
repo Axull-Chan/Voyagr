@@ -18,7 +18,7 @@
  *  - OPENTRIPMAP_BASE_URL, FRANKFURTER_BASE_URL
  *  - NEXT_PUBLIC_MAP_STYLE_URL, NEXT_PUBLIC_MAP_ATTRIBUTION (browser-side map)
  *  - GEMINI_MODEL, GEMINI_FALLBACK_MODEL
- *  - LITEAPI_API_KEY, BOOKING_MODE (hotel booking; sandbox only for now)
+ *  - LITEAPI_API_KEY, BOOKING_MODE, LITEAPI_STRIPE_PUBLISHABLE_KEY, BOOKING_ENABLED (hotel booking)
  */
 
 export type Env = Record<string, string | undefined>
@@ -217,29 +217,81 @@ export const LITEAPI_DATA_BASE = "https://api.liteapi.travel/v3.0"
 export const LITEAPI_BOOK_BASE = "https://book.liteapi.travel/v3.0"
 /** LiteAPI sandbox keys start with this; production keys don't. */
 export const LITEAPI_SANDBOX_KEY_PREFIX = "sand_"
+/** Stripe publishable keys for LiteAPI's account (Nuitée dashboard), by mode. */
+export const STRIPE_PUBLISHABLE_PREFIX = { sandbox: "pk_test_", live: "pk_live_" } as const
 
-export type BookingMode = "sandbox"
+export type BookingMode = "sandbox" | "live"
 
 export type BookingConfig =
-  | { enabled: true; mode: BookingMode; apiKey: string; dataBase: string; bookBase: string }
+  | {
+      enabled: true
+      mode: BookingMode
+      apiKey: string
+      dataBase: string
+      bookBase: string
+      /**
+       * New bookings (search, choose, prebook) may start. False when the kill
+       * switch is on or the payment form can't be shown; cancelling, checking
+       * a booking's status, finishing a payment already made and the
+       * scheduled job all still work.
+       */
+      acceptingNew: boolean
+      /** Why new bookings are paused, in words; null when accepting. */
+      pausedReason: string | null
+      /** Stripe publishable key matching `mode`; null when missing or for the wrong mode. */
+      publishableKey: string | null
+    }
   | { enabled: false; reason: string }
 
 /**
- * Whether hotel booking can run, and against what. Sandbox is the only mode
- * this build allows: `BOOKING_MODE=live` is refused outright rather than
- * quietly falling back, and the key must look like a sandbox key, so a
- * production key pasted into the wrong variable can never place a real,
- * charged booking. Going live is a deliberate code change, not a setting.
+ * Whether hotel booking can run, and against what. Every combination that
+ * isn't exactly one of these two is refused, never quietly downgraded:
+ *
+ *  - **live**: `BOOKING_MODE=live` AND `VERCEL_ENV=production` AND a key that
+ *    does NOT start with `sand_`. A live key on a preview or local build,
+ *    or a sandbox key with BOOKING_MODE=live, disables booking.
+ *  - **sandbox** (the default): a key starting with `sand_`.
+ *
+ * Then, for starting new bookings only: `BOOKING_ENABLED=off` pauses them (the
+ * kill switch), and so does a Stripe publishable key that is missing or for
+ * the other mode (`pk_test_` in sandbox, `pk_live_` in live): a live booking
+ * paid with a test key, or the reverse, fails at Stripe.
  */
 export function bookingConfig(env: Env = process.env): BookingConfig {
   const mode = setting(env, "BOOKING_MODE") ?? "sandbox"
-  if (mode !== "sandbox") {
-    return { enabled: false, reason: `BOOKING_MODE=${mode} is not supported; only sandbox booking is enabled.` }
+  if (mode !== "sandbox" && mode !== "live") {
+    return { enabled: false, reason: `BOOKING_MODE=${mode} is not a booking mode (sandbox or live).` }
   }
   const apiKey = setting(env, "LITEAPI_API_KEY")
   if (!apiKey) return { enabled: false, reason: "LITEAPI_API_KEY is not set." }
-  if (!apiKey.startsWith(LITEAPI_SANDBOX_KEY_PREFIX)) {
-    return { enabled: false, reason: "LITEAPI_API_KEY is not a sandbox key (expected the sand_ prefix)." }
+  const sandboxKey = apiKey.startsWith(LITEAPI_SANDBOX_KEY_PREFIX)
+  if (mode === "sandbox" && !sandboxKey) {
+    return { enabled: false, reason: "BOOKING_MODE=sandbox needs a sandbox key (sand_ prefix)." }
   }
-  return { enabled: true, mode: "sandbox", apiKey, dataBase: LITEAPI_DATA_BASE, bookBase: LITEAPI_BOOK_BASE }
+  if (mode === "live") {
+    if (setting(env, "VERCEL_ENV") !== "production") {
+      return { enabled: false, reason: "Live booking only runs on the production deployment." }
+    }
+    if (sandboxKey) return { enabled: false, reason: "BOOKING_MODE=live can't use a sandbox key." }
+  }
+
+  const rawPk = setting(env, "LITEAPI_STRIPE_PUBLISHABLE_KEY")
+  const publishableKey = rawPk && rawPk.startsWith(STRIPE_PUBLISHABLE_PREFIX[mode]) ? rawPk : null
+  const pausedReason =
+    setting(env, "BOOKING_ENABLED")?.toLowerCase() === "off"
+      ? "New hotel bookings are paused for now."
+      : !publishableKey
+        ? `New hotel bookings are unavailable: the payment form isn't set up (LITEAPI_STRIPE_PUBLISHABLE_KEY must be a ${STRIPE_PUBLISHABLE_PREFIX[mode]} key).`
+        : null
+
+  return {
+    enabled: true,
+    mode,
+    apiKey,
+    dataBase: LITEAPI_DATA_BASE,
+    bookBase: LITEAPI_BOOK_BASE,
+    acceptingNew: pausedReason === null,
+    pausedReason,
+    publishableKey,
+  }
 }

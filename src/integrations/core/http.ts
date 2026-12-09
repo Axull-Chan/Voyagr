@@ -102,6 +102,8 @@ export async function fetchJson<T>(
         const message = extractErrorMessage(errorBody)
         const detail = message === null ? null : scrub(message)
         const providerCode = extractErrorCode(errorBody)
+        const rawDescription = extractErrorDescription(errorBody)
+        const providerDescription = rawDescription === null ? null : scrub(rawDescription)
 
         const error = new IntegrationError(
           provider,
@@ -109,7 +111,11 @@ export async function fetchJson<T>(
           detail
             ? `${provider} responded ${response.status}: ${detail}`
             : `${provider} responded ${response.status}`,
-          { status: response.status, ...(providerCode ? { providerCode } : {}) }
+          {
+            status: response.status,
+            ...(providerCode ? { providerCode } : {}),
+            ...(providerDescription ? { providerDescription } : {}),
+          }
         )
         if (!error.isRetryable || attempt === retries) throw error
         lastError = error
@@ -193,6 +199,15 @@ export function extractErrorCode(json: unknown): string | null {
   if (typeof nested !== "object" || nested === null) return null
   const code = (nested as Record<string, unknown>).code
   return typeof code === "number" || typeof code === "string" ? String(code) : null
+}
+
+/** `error.description` from a `{ error: { description } }` body, or null. */
+export function extractErrorDescription(json: unknown): string | null {
+  if (typeof json !== "object" || json === null) return null
+  const nested = (json as Record<string, unknown>).error
+  if (typeof nested !== "object" || nested === null) return null
+  const description = (nested as Record<string, unknown>).description
+  return typeof description === "string" && description.trim() ? description.slice(0, 300) : null
 }
 
 /** Builds a URL with undefined/null params dropped rather than stringified. */

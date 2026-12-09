@@ -12,6 +12,7 @@ export type BookingSummary = Pick<
   | "id"
   | "hotel_id"
   | "status"
+  | "mode"
   | "hotel_name"
   | "check_in"
   | "check_out"
@@ -26,7 +27,7 @@ export type BookingSummary = Pick<
 >
 
 const SUMMARY_COLUMNS =
-  "id, hotel_id, status, hotel_name, check_in, check_out, currency, quoted_total, prebook_total, final_total, confirmation_code, refundable_until, cancellation_policy, created_at"
+  "id, hotel_id, status, mode, hotel_name, check_in, check_out, currency, quoted_total, prebook_total, final_total, confirmation_code, refundable_until, cancellation_policy, created_at"
 
 /** The trip's bookings, newest first. An error reads as none (the panel is extra, not essential). */
 export async function getTripBookings(tripId: string): Promise<BookingSummary[]> {
@@ -47,6 +48,7 @@ export type CheckoutBooking = Pick<
   | "hotel_id"
   | "payment_timing"
   | "status"
+  | "mode"
   | "hotel_name"
   | "address"
   | "room_name"
@@ -75,7 +77,7 @@ export async function getCheckoutBooking(tripId: string, bookingId: string): Pro
   const { data } = await supabase
     .from("hotel_bookings")
     .select(
-      "id, trip_id, hotel_id, payment_timing, status, hotel_name, address, room_name, board_type, check_in, check_out, adults, children, currency, quoted_total, prebook_total, final_total, price_change_accepted_at, confirmation_code, refundable_until, cancellation_policy, failure_message, guest_first_name, guest_last_name, guest_email, created_at"
+      "id, trip_id, hotel_id, payment_timing, status, mode, hotel_name, address, room_name, board_type, check_in, check_out, adults, children, currency, quoted_total, prebook_total, final_total, price_change_accepted_at, confirmation_code, refundable_until, cancellation_policy, failure_message, guest_first_name, guest_last_name, guest_email, created_at"
     )
     .eq("id", bookingId)
     .eq("trip_id", tripId)

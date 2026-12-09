@@ -13,7 +13,7 @@ import { serialiseError, type ErrorSeverity } from "@/lib/monitoring/error-model
  *
  * What a report may never carry: the guest's name, email or phone, the
  * provider's ids (booking, prebook, rate/offer, hotel), the confirmation code,
- * or our idempotency key. Messages are scrubbed of every such value the row
+ * our idempotency key, or the payment transaction id. Messages are scrubbed of every such value the row
  * holds, on top of the email pattern every report already goes through.
  */
 
@@ -33,6 +33,9 @@ export const BOOKING_STEPS = [
   "escalation",
   "pii-cleanup",
   "not-sandbox",
+  "save-guest",
+  "invoice",
+  "rate-limit",
 ] as const
 
 export type BookingStep = (typeof BOOKING_STEPS)[number]
@@ -53,6 +56,9 @@ export const BOOKING_STEP_SEVERITY: Record<BookingStep, ErrorSeverity> = {
   escalation: "error",
   "pii-cleanup": "error",
   "not-sandbox": "error",
+  "save-guest": "error",
+  invoice: "warning",
+  "rate-limit": "error",
 }
 
 /** "booking:book", or "booking:book:unknown" with a short, fixed qualifier. */
@@ -71,6 +77,7 @@ export interface BookingSensitiveFields {
   provider_hotel_id?: string | null
   confirmation_code?: string | null
   idempotency_key?: string | null
+  payment_transaction_id?: string | null
 }
 
 export function bookingSensitiveValues(row: BookingSensitiveFields | null | undefined): string[] {
@@ -85,6 +92,7 @@ export function bookingSensitiveValues(row: BookingSensitiveFields | null | unde
     row.provider_hotel_id,
     row.confirmation_code,
     row.idempotency_key,
+    row.payment_transaction_id,
   ].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
 }
 

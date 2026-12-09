@@ -269,6 +269,7 @@ export function chatStayFacts(hotels: ChatHotelRow[], bookings: readonly StayBoo
       booking: facts
         ? {
             status: facts.status,
+            test: facts.test,
             confirmationCode: facts.confirmationCode,
             total: facts.total,
             currency: facts.currency,
