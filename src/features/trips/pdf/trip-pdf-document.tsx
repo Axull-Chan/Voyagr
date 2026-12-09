@@ -337,6 +337,18 @@ export function TripPdfDocument({ model }: { model: TripPdfModel }) {
           </Section>
         ) : null}
 
+        {/* Flights */}
+        {model.flights.length > 0 ? (
+          <Section title="Your flights">
+            {model.flights.map((leg, i) => (
+              <View key={`f${i}`} style={s.item} wrap={false}>
+                <Text style={s.itemTitle}>{leg.route}</Text>
+                {leg.facts ? <Text style={s.itemFacts}>{leg.facts}</Text> : null}
+              </View>
+            ))}
+          </Section>
+        ) : null}
+
         {/* Transport */}
         {model.transport.length > 0 ? (
           <Section title="Getting around">

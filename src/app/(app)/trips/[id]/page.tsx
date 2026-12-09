@@ -34,6 +34,8 @@ import { TripActionsMenu } from "@/features/trips/components/detail/trip-actions
 import { GenerateItineraryButton } from "@/features/trips/components/detail/generate-itinerary-button"
 import { TripSources } from "@/features/trips/components/detail/trip-sources"
 import { dataSourceGroups, usesRealPlaces } from "@/lib/attribution"
+import { dayWindow, flightWarnings } from "@/lib/trips/flights"
+import { FlightsPanel } from "@/features/trips/components/detail/flights-panel"
 import {
   FEASIBILITY_STATUS_LABEL,
   analyzeDay,
@@ -76,7 +78,7 @@ export const maxDuration = 150
 export default async function TripDetailPage({ params }: TripDetailPageProps) {
   const { id } = await params
   const [
-    { trip, days, hotels, transportation, budget, expenses, packing, stayBookings },
+    { trip, days, hotels, transportation, budget, expenses, packing, stayBookings, flights },
     chatHistory,
     bookings,
   ] = await Promise.all([getTripDetail(id), getTripChatHistory(id), getTripBookings(id)])
@@ -254,7 +256,11 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
     }
   }
 
+  // Flights can be added to any trip that isn't mid-generation.
+  const canEditFlights = trip.status !== "generating"
   const hasAsideContent =
+    canEditFlights ||
+    flights.length > 0 ||
     canBook ||
     bookings.some((b) => showInStaysPanel(b.status)) ||
     hotels.length > 0 ||
@@ -349,6 +355,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
                       currency={trip.currency}
                       forecast={forecastFor(day)}
                       feasibility={feasibilityByDay.get(day.id) ?? null}
+                      flightWindow={dayWindow(day.date, flights)}
                       tripId={trip.status === "ready" ? trip.id : null}
                     />
                   ))}
@@ -401,6 +408,15 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
                       canBook={canBook}
                       rates={rates.data}
                     />
+                    {canEditFlights ? (
+                      <FlightsPanel
+                        tripId={trip.id}
+                        flights={flights}
+                        warnings={flightWarnings(trip, flights)}
+                        defaultArrivalDate={trip.start_date}
+                        defaultDepartureDate={trip.end_date}
+                      />
+                    ) : null}
                     <TransportPanel
                       legs={transportation}
                       currency={trip.currency}

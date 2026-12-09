@@ -9,7 +9,10 @@ import type { Json } from "@/types/database.types"
 import { TIME_SLOTS, type TimeSlot } from "@/lib/trips/trip-domain"
 import { tripStartPoint } from "@/lib/trips/feasibility"
 import { SUPERSEDED_NOTE } from "@/features/trips/components/detail/replan-events"
+import { dayWindow, type DayWindow } from "@/lib/trips/flights"
+import { FLIGHT_COLUMNS } from "@/features/trips/services/flight-columns"
 import {
+  proposeFlightFix,
   proposePaceFix,
   proposeWeatherFix,
   type ForecastLike,
@@ -17,7 +20,8 @@ import {
 } from "@/lib/trips/replan"
 
 /**
- * One-click replans ("Optimize pace", "Adapt for weather") for one day.
+ * One-click replans ("Optimize pace", "Adapt for weather", "Fit around flight")
+ * for one day.
  *
  * Deterministic: no model call (so no AI quota) and no external request. It
  * reads the trip's own rows, runs the pure replanner, and saves the result as
@@ -39,7 +43,7 @@ const forecastSchema = z.object({
 const proposeReplanSchema = z.object({
   tripId: z.string().uuid(),
   dayNumber: z.number().int().min(1).max(366),
-  kind: z.enum(["pace", "weather"]),
+  kind: z.enum(["pace", "weather", "flight"]),
   /** The forecast the page showed for this day; the stored row is used if absent. */
   forecast: forecastSchema.optional(),
 })
@@ -93,18 +97,21 @@ export async function proposeReplanAction(input: ProposeReplanInput): Promise<Pr
   } = await supabase.auth.getUser()
   if (authError || !user) return { ok: false, error: "You need to be signed in to do that." }
 
-  const [tripRes, daysRes, hotelsRes] = await Promise.all([
+  const [tripRes, daysRes, hotelsRes, flightsRes] = await Promise.all([
     supabase.from("trips").select("id, transportation").eq("id", tripId).maybeSingle(),
     supabase
       .from("trip_days")
       .select(
-        "day_number, weather(condition, precipitation_chance, wind_kph, source), activities(id, title, time_slot, start_time, duration_minutes, lat, lng, sort_order, category)"
+        "day_number, date, weather(condition, precipitation_chance, wind_kph, source), activities(id, title, time_slot, start_time, duration_minutes, lat, lng, sort_order, category)"
       )
       .eq("trip_id", tripId),
     supabase.from("hotels").select("lat, lng, is_primary, source").eq("trip_id", tripId),
+    supabase.from("trip_flights").select(FLIGHT_COLUMNS).eq("trip_id", tripId),
   ])
-  if (tripRes.error || daysRes.error || hotelsRes.error) {
-    await reportServerError(tripRes.error ?? daysRes.error ?? hotelsRes.error, { context: "action:proposeReplan:read" })
+  if (tripRes.error || daysRes.error || hotelsRes.error || flightsRes.error) {
+    await reportServerError(tripRes.error ?? daysRes.error ?? hotelsRes.error ?? flightsRes.error, {
+      context: "action:proposeReplan:read",
+    })
     return { ok: false, error: "We couldn't load this trip. Please try again." }
   }
   if (!tripRes.data) return { ok: false, error: "That trip no longer exists." }
@@ -139,7 +146,15 @@ export async function proposeReplanAction(input: ProposeReplanInput): Promise<Pr
   for (const d of days) forecasts[d.day_number] = storedForecast(weatherOf(d))
   if (forecast) forecasts[dayNumber] = forecast
 
-  const result = kind === "pace" ? proposePaceFix(trip, dayNumber) : proposeWeatherFix(trip, dayNumber, forecasts)
+  const windows: Record<number, DayWindow | null> = {}
+  for (const d of days) windows[d.day_number] = dayWindow(d.date, flightsRes.data ?? [])
+
+  const result =
+    kind === "pace"
+      ? proposePaceFix(trip, dayNumber)
+      : kind === "weather"
+        ? proposeWeatherFix(trip, dayNumber, forecasts)
+        : proposeFlightFix(trip, dayNumber, windows)
   if (!result.ok) return { ok: true, proposal: null, reply: result.reply, supersededIds: [] }
 
   // One pending replan per day: retire the previous unapplied one.

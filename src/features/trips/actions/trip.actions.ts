@@ -23,6 +23,8 @@ import {
   tripRowToCreateInput,
 } from "@/features/trips/services/generation-state"
 import { recoverStaleGeneration } from "@/features/trips/services/generation-recovery"
+import { FLIGHT_COLUMNS } from "@/features/trips/services/flight-columns"
+import { fitItineraryToFlights } from "@/lib/trips/flights-itinerary"
 
 export type CreateTripResult =
   | { ok: true; tripId: string; warnings: string[] }
@@ -132,6 +134,16 @@ async function generateIntoTrip(args: {
       interests: input.interests,
     })
 
+    // The traveller's own flights, if they've added any (a regenerated draft can
+    // have them; a brand-new trip can't yet). Unreadable reads as none: the
+    // plan is still made, just not around the flights.
+    const { data: flightRows, error: flightError } = await supabase
+      .from("trip_flights")
+      .select(FLIGHT_COLUMNS)
+      .eq("trip_id", tripId)
+    if (flightError) await reportServerError(flightError, { context: `${reportContext}:flights` })
+    const flights = flightError ? [] : (flightRows ?? [])
+
     const request: ItineraryRequest = {
       destination: input.destination,
       startingCity,
@@ -146,9 +158,15 @@ async function generateIntoTrip(args: {
       transportation: input.transportation,
       notes,
       sourced: context.sourced,
+      flights,
     }
 
-    const itinerary = await getAiProvider().generateItinerary(request)
+    const generated = await getAiProvider().generateItinerary(request)
+    const stay = generated.hotels[0]
+    const itinerary = fitItineraryToFlights(generated, flights, {
+      start: stay && stay.source !== "mock" ? { lat: stay.lat, lng: stay.lng } : null,
+      transport: input.transportation,
+    })
     // The model call succeeded, so the slot now counts. Done before persisting:
     // the request has been spent whether or not our own write goes well.
     await confirmAiQuota(supabase, usageId)

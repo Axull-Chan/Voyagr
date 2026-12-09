@@ -1,3 +1,4 @@
+import type { FlightLike } from "@/lib/trips/flights"
 import type {
   AccommodationPreference,
   BudgetCategory,
@@ -79,6 +80,11 @@ export interface ItineraryRequest {
    * falls back to its example catalogue and says so.
    */
   sourced?: SourcedContext | null
+  /**
+   * The traveller's own flights (destination-local times). The first and last
+   * days are planned inside the time they leave free.
+   */
+  flights?: FlightLike[] | null
 }
 
 export interface GeneratedActivity {
@@ -382,6 +388,19 @@ export interface ChatItinerarySnapshot {
   stays: ChatStayFacts[]
   transport: ChatTransportFacts[]
   packing: { checked: number; total: number }
+  /** The traveller's own flights, destination-local times, as entered. */
+  flights?: ChatFlightFacts[]
+  /** What the flights leave free on the days they touch. */
+  flightDayNotes?: { dayNumber: number; note: string }[]
+}
+
+export interface ChatFlightFacts {
+  direction: "inbound" | "outbound"
+  label: string
+  date: string
+  /** HH:MM, destination-local. */
+  time: string
+  bookingReference: string | null
 }
 
 /**

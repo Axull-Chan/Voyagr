@@ -310,7 +310,16 @@ export interface PlannedStop<T> {
  */
 export function planDayRoute<T extends PlanInput>(
   items: readonly T[],
-  options: { start: GeoPoint | null; transport?: string | null }
+  options: {
+    start: GeoPoint | null
+    transport?: string | null
+    /**
+     * No stop starts before this (minutes after midnight), e.g. on the day the
+     * traveller lands. A stop pushed past its slot stays where it lands;
+     * callers that care drop it (see `fitItineraryToFlights`).
+     */
+    earliest?: number | null
+  }
 ): PlannedStop<T>[] {
   const ordered = orderWithinSlots(items, (item) => item.timeSlot, options.start)
 
@@ -332,7 +341,8 @@ export function planDayRoute<T extends PlanInput>(
     const leg = previousPoint && point ? estimateLeg(previousPoint, point, options.transport) : null
     const position = positionInSlot.get(item.timeSlot) ?? 0
     positionInSlot.set(item.timeSlot, position + 1)
-    const own = anchors.get(item.timeSlot)?.[position] ?? toMinutes(SLOT_DEFAULT_START[item.timeSlot])!
+    let own = anchors.get(item.timeSlot)?.[position] ?? toMinutes(SLOT_DEFAULT_START[item.timeSlot])!
+    if (options.earliest != null && own < options.earliest) own = Math.ceil(options.earliest / 5) * 5
     let start = own
     if (previousEnd !== null) {
       const earliest =

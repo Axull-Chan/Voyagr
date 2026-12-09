@@ -3,6 +3,7 @@ import { ACTIVITIES_PER_DAY } from "@/lib/ai/providers/mock-provider"
 import { resolveDestination } from "@/lib/ai/providers/mock-catalog"
 import { reconcileWeatherWarnings } from "@/lib/ai/providers/weather-warnings"
 import { haversineKm, planDayRoute } from "@/lib/trips/feasibility"
+import { dayWindow, flightLabel, inboundOf, outboundOf } from "@/lib/trips/flights"
 import { dayCostFromActivities, planBudgetLines } from "@/lib/trips/itinerary-costs"
 import type {
   GeneratedActivity,
@@ -196,6 +197,27 @@ function weatherLines(sourced: SourcedContext, startDate: string, dayCount: numb
   return lines.join("\n")
 }
 
+/** The traveller's flights and the time each affected day leaves free, or "" without flights. */
+function flightLines(request: ItineraryRequest, dayCount: number): string {
+  const flights = request.flights ?? []
+  if (flights.length === 0) return ""
+  const lines: string[] = []
+  const inbound = inboundOf(flights)
+  const outbound = outboundOf(flights)
+  if (inbound) lines.push(`- Arriving: ${flightLabel(inbound)}, lands ${inbound.local_date} at ${inbound.local_time.slice(0, 5)} local time`)
+  if (outbound) lines.push(`- Leaving: ${flightLabel(outbound)}, departs ${outbound.local_date} at ${outbound.local_time.slice(0, 5)} local time`)
+  for (let i = 0; i < dayCount; i += 1) {
+    const window = dayWindow(addDays(request.startDate, i), flights)
+    if (!window) continue
+    lines.push(
+      window.blocked
+        ? `- Day ${i + 1}: schedule no activities and no meals (${window.note})`
+        : `- Day ${i + 1}: ${window.note} Schedule activities and meals only inside that time, and fewer of them.`
+    )
+  }
+  return `Flights (the traveller's own; times are the destination's clock):\n${lines.join("\n")}\n\n`
+}
+
 export function buildPrompt(
   request: ItineraryRequest,
   sourced: SourcedContext,
@@ -226,7 +248,7 @@ Getting around: ${request.transportation}
 ${request.budget ? `Budget: ${request.budget} ${request.currency} total` : "No budget given — plan and price reasonably for the destination"}
 ${request.notes ? `Traveller notes: ${request.notes}` : ""}
 
-Known weather:
+${flightLines(request, dayCount)}Known weather:
 ${weatherLines(sourced, request.startDate, dayCount)}
 
 Candidate activities/attractions (schedule only from this list, by id):
@@ -443,9 +465,11 @@ function mapDay(
   // ...then order them by distance within each slot, starting from the stay,
   // and re-time any stop whose time no longer leaves room to get there. Legs
   // are measured in that final order, so the stored distances match the day.
+  const window = dayWindow(date, request.flights ?? [])
   const activities: GeneratedActivity[] = planDayRoute(resolved, {
     start: dayStart,
     transport: request.transportation,
+    earliest: window?.earliest ?? null,
   }).map(({ item, startTime, leg }) => ({
     ...item,
     startTime,

@@ -1,3 +1,4 @@
+import { flightLabel } from "@/lib/trips/flights"
 import type {
   ActivityRow,
   ExpenseRow,
@@ -108,6 +109,8 @@ export interface TripPdfModel {
   statusNote: string | null
   days: PdfDay[]
   stays: PdfStay[]
+  /** The traveller's own flights, as entered (destination-local times). */
+  flights: PdfLeg[]
   transport: PdfLeg[]
   budget: PdfBudget | null
   expenses: PdfExpense[]
@@ -362,6 +365,23 @@ function buildStays(detail: TripDetail, generatedAt: Date): PdfStay[] {
   })
 }
 
+function buildFlights(detail: TripDetail): PdfLeg[] {
+  return [...(detail.flights ?? [])]
+    .sort((a, b) => (a.direction === b.direction ? 0 : a.direction === "inbound" ? -1 : 1))
+    .map((flight) => {
+      const inbound = flight.direction === "inbound"
+      return {
+        route: `${inbound ? "Arriving" : "Leaving"}: ${flightLabel(flight)}`,
+        facts: [
+          `${inbound ? "Lands" : "Departs"} ${flight.local_date} at ${flight.local_time.slice(0, 5)} local time`,
+          flight.booking_reference ? `Ref ${flight.booking_reference}` : null,
+        ]
+          .filter(Boolean)
+          .join("  ·  "),
+      }
+    })
+}
+
 function buildTransport(detail: TripDetail): PdfLeg[] {
   const { trip } = detail
   return detail.transportation.map((leg) => {
@@ -534,6 +554,7 @@ export function buildTripPdfModel(
           : null,
     days: buildDays(detail),
     stays: buildStays(detail, generatedAt),
+    flights: buildFlights(detail),
     transport: buildTransport(detail),
     budget,
     expenses,

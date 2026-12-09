@@ -308,3 +308,20 @@ describe("a booked stay", () => {
     }
   })
 })
+
+describe("flights", () => {
+  const flights = [
+    { id: "f2", direction: "outbound", airline: null, flight_number: "TP1", from_airport: "LIS", to_airport: null, booking_reference: null, local_date: "2026-03-03", local_time: "18:05:00" },
+    { id: "f1", direction: "inbound", airline: "KLM", flight_number: "KL1691", from_airport: "AMS", to_airport: "LIS", booking_reference: "ABC123", local_date: "2026-03-01", local_time: "09:40:00" },
+  ]
+  it("lists arrival first, with the time as entered and the reference", () => {
+    const model = build({ flights })
+    expect(model.flights).toEqual([
+      { route: "Arriving: KL1691 (KLM), AMS to LIS", facts: "Lands 2026-03-01 at 09:40 local time  ·  Ref ABC123" },
+      { route: "Leaving: TP1, from LIS", facts: "Departs 2026-03-03 at 18:05 local time" },
+    ])
+  })
+  it("is empty without flights", () => {
+    expect(build().flights).toEqual([])
+  })
+})

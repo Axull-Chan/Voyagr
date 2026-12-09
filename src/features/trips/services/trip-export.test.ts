@@ -218,3 +218,11 @@ describe("a booked stay in the export", () => {
     }
   })
 })
+
+describe("flights in the export", () => {
+  it("carries each flight without its id", () => {
+    const flight = { id: "f-1", direction: "inbound", airline: "KLM", flight_number: "KL1", from_airport: null, to_airport: null, booking_reference: null, local_date: "2026-06-01", local_time: "10:00:00" }
+    const out = buildTripExport({ ...detail, flights: [flight] } as unknown as TripDetail, new Date("2026-06-01T10:00:00Z"))
+    expect(out.flights).toEqual([{ direction: "inbound", airline: "KLM", flight_number: "KL1", from_airport: null, to_airport: null, booking_reference: null, local_date: "2026-06-01", local_time: "10:00:00" }])
+  })
+})

@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { effectiveTripStatus } from "@/features/trips/services/generation-state"
 import { STAY_BOOKING_COLUMNS, type StayBookingRow } from "@/lib/bookings/booked-stay"
 import type { Tables } from "@/types/database.types"
+import { FLIGHT_COLUMNS, type FlightRow } from "@/features/trips/services/flight-columns"
 
 /**
  * Everything the trip page renders, loaded in one place.
@@ -48,6 +49,8 @@ export interface TripDetail {
    * (`STAY_BOOKING_COLUMNS`): never guest details or provider ids.
    */
   stayBookings: StayBookingRow[]
+  /** The traveller's own flights (at most one inbound and one outbound). */
+  flights: FlightRow[]
 }
 
 export async function getTripDetail(tripId: string): Promise<TripDetail> {
@@ -62,6 +65,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
     expensesResult,
     packingResult,
     bookingsResult,
+    flightsResult,
   ] = await Promise.all([
     supabase.from("trips").select("*").eq("id", tripId).maybeSingle(),
     supabase
@@ -93,6 +97,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
       .select(STAY_BOOKING_COLUMNS)
       .eq("trip_id", tripId)
       .eq("status", "booked"),
+    supabase.from("trip_flights").select(FLIGHT_COLUMNS).eq("trip_id", tripId),
   ])
 
   // A missing trip and a trip owned by someone else are indistinguishable
@@ -135,5 +140,7 @@ export async function getTripDetail(tripId: string): Promise<TripDetail> {
     packing: packingResult.data ?? [],
     // An error reads as none: the stays still show, just without booking facts.
     stayBookings: bookingsResult.error ? [] : (bookingsResult.data ?? []),
+    // Same: the plan still shows, just without the flights.
+    flights: flightsResult.error ? [] : (flightsResult.data ?? []),
   }
 }

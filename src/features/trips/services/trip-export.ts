@@ -87,6 +87,8 @@ export function buildTripExport(detail: TripDetail, exportedAt = new Date()) {
     budget: budget.map((b) => omit(b, CHILD_KEYS)),
     expenses: expenses.map((e) => omit(e, [...CHILD_KEYS, "hotel_booking_id"])),
     packing: packing.map((p) => omit(p, CHILD_KEYS)),
+    // The traveller's own flights; times are destination-local, as entered.
+    flights: (detail.flights ?? []).map((f) => omit(f as unknown as Row, ["id"])),
   }
 }
 
@@ -117,4 +119,9 @@ export function exportFilename(title: string): string {
 /** Same whitelist slug as the JSON export, so the PDF can't be steered by a title either. */
 export function pdfFilename(title: string): string {
   return `${filenameSlug(title)}.pdf`
+}
+
+/** Same whitelist slug again, for the calendar file. */
+export function calendarFilename(title: string): string {
+  return `${filenameSlug(title)}.ics`
 }

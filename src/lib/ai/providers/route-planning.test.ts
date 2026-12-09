@@ -154,3 +154,42 @@ describe("the mock provider computes legs from coordinates, not dice", () => {
     }
   })
 })
+
+describe("the prompt gives the model the traveller's flights", () => {
+  it("states each flight and the time each touched day leaves free", () => {
+    const flights = [
+      { direction: "inbound", airline: null, flight_number: "KL1", from_airport: null, to_airport: null, booking_reference: null, local_date: request.startDate, local_time: "15:20:00" },
+    ]
+    const { user } = buildPrompt({ ...request, flights }, sourced, 1, candidates)
+    expect(user).toContain(`- Arriving: KL1, lands ${request.startDate} at 15:20 local time`)
+    expect(user).toContain("- Day 1: You land at 15:20; plans start from 17:20. Schedule activities and meals only inside that time")
+    expect(buildPrompt(request, sourced, 1, candidates).user).not.toContain("Flights")
+  })
+})
+
+describe("generation starts the arrival day after landing", () => {
+  it("re-times a stop the model put before the traveller can get there", () => {
+    const model: ModelItinerary = {
+      title: "Lisbon",
+      summary: "A day.",
+      days: [
+        {
+          dayNumber: 1,
+          summary: "Arrival.",
+          restaurants: [],
+          activities: [
+            { venueId: ref("N-alfama"), timeSlot: "evening", title: "Alfama", description: "", startTime: "17:00", durationMinutes: 60, estimatedCost: 0 },
+          ],
+        },
+      ],
+      hotelVenueId: null,
+      transportation: [],
+      warnings: [],
+    }
+    const flights = [
+      { direction: "inbound", airline: null, flight_number: null, from_airport: null, to_airport: null, booking_reference: null, local_date: request.startDate, local_time: "15:20:00" },
+    ]
+    const out = assembleItinerary({ model, request: { ...request, flights }, sourced, dayCount: 1, nights: 1, candidates, providerId: "gemini" })
+    expect(out.days[0]!.activities[0]!.startTime).toBe("17:20")
+  })
+})

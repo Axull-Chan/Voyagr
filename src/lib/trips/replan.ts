@@ -1,7 +1,9 @@
 import type { ChatOperation } from "@/lib/ai/types"
 import { isSevereForecast } from "@/lib/ai/providers/weather-warnings"
 import type { TimeSlot } from "@/lib/trips/trip-domain"
-import { placeActivity, toMinutes, fromMinutes } from "@/lib/trips/activity-schedule"
+import { SLOT_WINDOWS, placeActivity, timeFitsSlot, toMinutes, fromMinutes } from "@/lib/trips/activity-schedule"
+import { conflictsWithWindow, type DayWindow } from "@/lib/trips/flights"
+import { TIME_SLOTS } from "@/lib/trips/trip-domain"
 import {
   FEASIBILITY_STATUS_LABEL,
   analyzeDay,
@@ -427,6 +429,118 @@ export function proposeWeatherFix(
     reply:
       `The forecast for Day ${dayNumber} looks wet or windy, so I've ${moved.join(" and ")}.` +
       (kept > 0 ? ` ${kept} outdoor stop${kept === 1 ? "" : "s"} couldn't move without crowding another day.` : "") +
+      " Review the changes below and apply them if they suit you.",
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fit around flights
+// ---------------------------------------------------------------------------
+
+const ceil5 = (minutes: number) => Math.ceil(minutes / 5) * 5
+
+function clashes(a: ReplanActivity, window: DayWindow | null | undefined): boolean {
+  return conflictsWithWindow({ id: a.id, startTime: a.startTime, durationMinutes: a.durationMinutes }, window ?? null)
+}
+
+/**
+ * For the day the traveller lands or leaves (or a day outside their flights),
+ * fit each stop that clashes, in order of preference:
+ *  1. a time on the same day inside the free window (any part of the day);
+ *  2. the lightest other day with room, that the flights leave free;
+ *  3. as a last resort, drop it.
+ * Each step is simulated with the apply action's own placement rule and kept
+ * only if the stop no longer clashes and no day gains a tight or busy problem.
+ */
+export function proposeFlightFix(
+  trip: ReplanTrip,
+  dayNumber: number,
+  windows: Readonly<Record<number, DayWindow | null>>
+): ReplanResult {
+  const window = windows[dayNumber] ?? null
+  const clashing = sortStopsByTime(dayStops(trip, dayNumber)).filter((a) => clashes(a, window))
+  if (!window || clashing.length === 0) {
+    return { ok: false, reply: `Nothing on Day ${dayNumber} clashes with your flights.` }
+  }
+
+  let sim = trip
+  const operations: ChatOperation[] = []
+  const notes: string[] = []
+
+  /** True when applying `op` to the simulation fits `stop` and adds no problems anywhere. */
+  const acceptable = (op: ChatOperation, stopId: string): ReplanTrip | null => {
+    const after = applyOperationsInMemory(sim, [op])
+    const moved = after.activities.find((a) => a.id === stopId)
+    if (moved && clashes(moved, windows[moved.dayNumber])) return null
+    if (moved && !timeFitsSlot(moved.startTime, moved.timeSlot ?? "afternoon")) return null
+    for (const day of trip.dayNumbers) {
+      if (newProblems(analyzeTripDay(sim, day), analyzeTripDay(after, day)).length > 0) return null
+    }
+    return after
+  }
+
+  for (const original of clashing) {
+    if (operations.length >= MAX_REPLAN_OPERATIONS) break
+    const stop = sim.activities.find((a) => a.id === original.id)
+    if (!stop) continue
+    let chosen: { op: ChatOperation; after: ReplanTrip; note: string } | null = null
+
+    // 1. Same day, inside the window.
+    if (!window.blocked) {
+      for (const slot of TIME_SLOTS) {
+        const slotStart = toMinutes(SLOT_WINDOWS[slot].start)!
+        const times = [
+          window.earliest !== null ? ceil5(Math.max(slotStart, window.earliest)) : null,
+          toMinutes(placedTime(sim, stop, dayNumber, slot)),
+        ]
+        for (const time of times) {
+          if (time === null) continue
+          const op = moveOp(original, dayNumber, slot, fromMinutes(time))
+          const after = acceptable(op, stop.id)
+          if (after) {
+            chosen = { op, after, note: `moved "${stop.title}" to ${fromMinutes(time)}` }
+            break
+          }
+        }
+        if (chosen) break
+      }
+    }
+
+    // 2. Another day the flights leave free.
+    if (!chosen) {
+      const slot = stop.timeSlot ?? "afternoon"
+      for (const destination of lighterDays(sim, dayNumber)) {
+        if (windows[destination]?.blocked) continue
+        const op = moveOp(original, destination, slot, placedTime(sim, stop, destination, slot))
+        const after = acceptable(op, stop.id)
+        if (after && analyzeTripDay(after, destination).status !== "tight") {
+          chosen = { op, after, note: `moved "${stop.title}" to Day ${destination}` }
+          break
+        }
+      }
+    }
+
+    // 3. Drop it.
+    if (!chosen) {
+      const op = removeOp(original)
+      chosen = { op, after: applyOperationsInMemory(sim, [op]), note: `dropped "${stop.title}"` }
+    }
+
+    operations.push(chosen.op)
+    notes.push(chosen.note)
+    sim = chosen.after
+  }
+
+  const left = dayStops(sim, dayNumber).filter((a) => clashes(a, window)).length
+  const why = window.blocked ? "your flights leave no time on it" : window.note.replace(/\.$/, "")
+  return {
+    ok: true,
+    operations,
+    before: analyzeTripDay(trip, dayNumber).status,
+    after: analyzeTripDay(sim, dayNumber).status,
+    reply:
+      `Day ${dayNumber}: ${why}. So I've ${notes.join(", ")}.` +
+      (left > 0 ? ` ${left} more stop${left === 1 ? "" : "s"} still clash; run this again after applying.` : "") +
       " Review the changes below and apply them if they suit you.",
   }
 }

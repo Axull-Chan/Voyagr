@@ -1,3 +1,4 @@
+import { FLIGHT_COLUMNS } from "@/features/trips/services/flight-columns"
 import { createClient } from "@/lib/supabase/server"
 import type { ChatItinerarySnapshot } from "@/lib/ai/types"
 import type { Tables } from "@/types/database.types"
@@ -69,7 +70,7 @@ export async function getTripChatContext(
 ): Promise<TripChatContextResult | null> {
   const supabase = await createClient()
 
-  const [tripResult, daysResult, hotelsResult, transportResult, budgetResult, expensesResult, packingResult, bookingsResult] =
+  const [tripResult, daysResult, hotelsResult, transportResult, budgetResult, expensesResult, packingResult, bookingsResult, flightsResult] =
     await Promise.all([
       supabase
         .from("trips")
@@ -100,6 +101,7 @@ export async function getTripChatContext(
       supabase.from("packing_lists").select("is_checked").eq("trip_id", tripId),
       // The booked-stay facts only (no guest details, no provider ids).
       supabase.from("hotel_bookings").select(STAY_BOOKING_COLUMNS).eq("trip_id", tripId).eq("status", "booked"),
+      supabase.from("trip_flights").select(FLIGHT_COLUMNS).eq("trip_id", tripId),
     ])
 
   if (!tripResult.data) return null
@@ -128,6 +130,7 @@ export async function getTripChatContext(
     expenses: expensesResult.data ?? [],
     packing: packingResult.data ?? [],
     bookings: bookingsResult.error ? [] : (bookingsResult.data ?? []),
+    flights: flightsResult.error ? [] : (flightsResult.data ?? []),
     liveWeather: days.length > 0 ? await liveForecast(center, trip.start_date, trip.end_date) : {},
   })
 
