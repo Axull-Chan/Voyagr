@@ -1,7 +1,7 @@
 "use client"
 
 import { useTransition } from "react"
-import { CloudRain, Gauge, Loader2 } from "lucide-react"
+import { CloudRain, Gauge, Loader2, Plane } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import {
 } from "@/features/trips/components/detail/replan-events"
 
 /**
- * "Optimize pace" / "Adapt for weather" for one day. Asks the server for a
+ * "Optimize pace" / "Adapt for weather" / "Fit around flight" for one day. Asks the server for a
  * deterministic replan; a proposal opens in the chat panel for review (nothing
  * is changed until Apply), and "no safe change" is said in a toast.
  */
@@ -24,7 +24,7 @@ export function ReplanButton({
 }: {
   tripId: string
   dayNumber: number
-  kind: "pace" | "weather"
+  kind: "pace" | "weather" | "flight"
   /** The forecast this page shows for the day (weather only). */
   forecast?: { condition: string; precipitationChance: number | null; windKph: number | null }
 }) {
@@ -49,11 +49,11 @@ export function ReplanButton({
     })
   }
 
-  const Icon = isPending ? Loader2 : kind === "pace" ? Gauge : CloudRain
+  const Icon = isPending ? Loader2 : kind === "pace" ? Gauge : kind === "weather" ? CloudRain : Plane
   return (
     <Button type="button" variant="outline" size="sm" onClick={propose} disabled={isPending}>
       <Icon aria-hidden="true" className={isPending ? "animate-spin" : undefined} />
-      {kind === "pace" ? "Optimize pace" : "Adapt for weather"}
+      {kind === "pace" ? "Optimize pace" : kind === "weather" ? "Adapt for weather" : "Fit around flight"}
     </Button>
   )
 }

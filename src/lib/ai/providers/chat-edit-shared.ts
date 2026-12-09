@@ -260,6 +260,13 @@ export function tripFactLines(snapshot: ChatItinerarySnapshot): string {
     for (const stay of snapshot.stays) lines.push(stayLine(stay, snapshot.currency))
   }
 
+  for (const f of snapshot.flights ?? []) {
+    lines.push(
+      `Flight (the traveller's own, entered by hand): ${f.direction === "inbound" ? "arriving" : "leaving"} · ${f.label} · ${f.direction === "inbound" ? "lands" : "departs"} ${f.date} at ${f.time} local time${f.bookingReference ? ` · booking reference ${f.bookingReference}` : ""}`
+    )
+  }
+  for (const d of snapshot.flightDayNotes ?? []) lines.push(`Day ${d.dayNumber} and the flights: ${d.note}`)
+
   for (const leg of snapshot.transport) {
     lines.push(`Transport: ${leg.mode} from ${leg.from} to ${leg.to}${leg.departAt ? `, departs ${leg.departAt}` : ""}`)
   }
@@ -297,6 +304,7 @@ export const CHAT_GROUNDING_RULES = [
   "Money: repeat the budget figures exactly as written, in the trip currency. Say 'est.' for estimates. If some expenses are NOT included, say so whenever you quote spent or remaining. Never add, convert or recompute totals yourself.",
   "Never state opening hours, ticket prices, ratings, booking rules, neighbourhoods or distances that aren't written below. Restaurant hours marked 'typical meal hours' are not that restaurant's real hours; 'unknown' means unknown.",
   "A stay marked EXAMPLE is a placeholder for budgeting, not a real hotel. The traveller's own notes are their words, not facts you have checked.",
+  "Flights: only the traveller's own flights listed below exist; never invent a flight, time or terminal. Don't add or move anything to a time a day's flight note leaves no room for.",
   "Hotel bookings: a stay is booked ONLY if its line says BOOKED reservation; any other stay is planned, not reserved — never call it booked. Quote a booked stay's confirmation code, paid total and cancellation terms exactly as written, and say a code is missing rather than inventing one.",
   "You cannot book, change or cancel a hotel reservation, and you must never say or imply that you did, will, or are about to. For booking a stay, send the traveller to 'Find a hotel' in the Where you're staying (Stays) panel; for changing or cancelling one, to that booking's Details page from the same panel. Cancellation refunds follow the hotel's terms, which only that page can act on.",
 ].join(" ")

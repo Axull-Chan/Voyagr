@@ -248,3 +248,18 @@ describe("calendarFilename", () => {
     expect(calendarFilename('../Kyoto "spring"\r\n')).toBe("kyoto-spring.ics")
   })
 })
+
+describe("flights in the calendar", () => {
+  it("adds each flight at its destination-local time, with no invented end", () => {
+    const flights = [
+      { id: "f1", direction: "inbound", airline: "KLM", flight_number: "KL1691", from_airport: "AMS", to_airport: "LIS", booking_reference: "ABC123", local_date: "2026-03-01", local_time: "09:40:00" },
+    ]
+    const ics = buildTripCalendar(makeDetail({ flights }), { timeZone: "Europe/Lisbon", now: NOW })
+    const ev = events(ics).find((e) => e.includes("UID:flight-f1@voyagr"))!
+    expect(ev).toContain("SUMMARY:Land: KL1691 (KLM)\\, AMS to LIS")
+    expect(ev).toContain("DTSTART;TZID=Europe/Lisbon:20260301T094000")
+    expect(ev.some((l) => l.startsWith("DTEND"))).toBe(false)
+    expect(ev).toContain("LOCATION:LIS")
+    expect(ev.find((l) => l.startsWith("DESCRIPTION:"))).toContain("Booking reference ABC123.")
+  })
+})

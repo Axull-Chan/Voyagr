@@ -87,6 +87,8 @@ export function buildTripExport(detail: TripDetail, exportedAt = new Date()) {
     budget: budget.map((b) => omit(b, CHILD_KEYS)),
     expenses: expenses.map((e) => omit(e, [...CHILD_KEYS, "hotel_booking_id"])),
     packing: packing.map((p) => omit(p, CHILD_KEYS)),
+    // The traveller's own flights; times are destination-local, as entered.
+    flights: (detail.flights ?? []).map((f) => omit(f as unknown as Row, ["id"])),
   }
 }
 

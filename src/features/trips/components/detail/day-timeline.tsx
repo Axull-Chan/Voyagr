@@ -1,6 +1,7 @@
 import {
   CloudRain,
   Droplets,
+  Plane,
   Sunrise,
   Sunset,
   UtensilsCrossed,
@@ -13,6 +14,7 @@ import type { TripDay } from "@/features/trips/queries/trip-detail"
 import { restaurantHoursText } from "@/features/trips/services/restaurant-hours"
 import { ReplanButton } from "@/features/trips/components/detail/replan-button"
 import { isSevereForecast } from "@/lib/ai/providers/weather-warnings"
+import { conflictsWithWindow, type DayWindow } from "@/lib/trips/flights"
 import {
   FEASIBILITY_STATUS_LABEL,
   dayTotalsText,
@@ -88,8 +90,11 @@ export function DayTimeline({
   forecast,
   feasibility = null,
   tripId = null,
+  flightWindow = null,
 }: {
   day: TripDay
+  /** What the traveller's flights leave free on this day; null when they don't touch it. */
+  flightWindow?: DayWindow | null
   /** Enables the one-click replan buttons; omitted where none should show. */
   tripId?: string | null
   currency: string
@@ -115,6 +120,14 @@ export function DayTimeline({
         ),
       },
     ].filter((group) => group.items.length > 0)
+
+  const clashingIds = new Set(
+    day.activities
+      .filter((a) =>
+        conflictsWithWindow({ id: a.id, startTime: a.start_time, durationMinutes: a.duration_minutes }, flightWindow)
+      )
+      .map((a) => a.id)
+  )
 
   return (
     <article
@@ -159,6 +172,29 @@ export function DayTimeline({
         </p>
       ) : null}
 
+      {flightWindow ? (
+        <div className="mt-3 space-y-1.5" data-flight-window={flightWindow.blocked ? "blocked" : "partial"}>
+          <p className="text-data-sm text-muted-foreground flex items-start gap-1.5">
+            <Plane aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <span>{flightWindow.note}</span>
+          </p>
+          {clashingIds.size > 0 ? (
+            <>
+              <p className="text-notice-foreground max-w-prose text-xs">
+                {clashingIds.size === 1
+                  ? "1 stop clashes with your flight."
+                  : `${clashingIds.size} stops clash with your flight.`}
+              </p>
+              {tripId ? (
+                <div className="pt-1">
+                  <ReplanButton tripId={tripId} dayNumber={day.dayNumber} kind="flight" />
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
       {feasibility && day.activities.length > 0 ? (
         <FeasibilityNote feasibility={feasibility} tripId={tripId} dayNumber={day.dayNumber} />
       ) : null}
@@ -180,6 +216,9 @@ export function DayTimeline({
                       <p className="text-sm font-semibold text-foreground">
                         {activity.title}
                       </p>
+                      {clashingIds.has(activity.id) ? (
+                        <p className="text-notice-foreground text-xs">Clashes with your flight</p>
+                      ) : null}
                       {activity.description ? (
                         <p className="mt-0.5 max-w-prose text-sm leading-relaxed text-muted-foreground">
                           {activity.description}

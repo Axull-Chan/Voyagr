@@ -280,3 +280,38 @@ describe("buildChatSnapshot", () => {
     expect(snap.restaurants[0]?.hours).toMatch(/^typical meal hours/)
   })
 })
+
+describe("flights in the chat snapshot", () => {
+  it("lists the traveller's flights and what they leave free", async () => {
+    const { tripFactLines } = await import("@/lib/ai/providers/chat-edit-shared")
+    const input: ChatSnapshotInput = {
+      tripId: "t1",
+      trip: {
+        title: "T", destination: "Lisbon", currency: "EUR", start_date: "2026-12-04", end_date: "2026-12-05", status: "ready",
+        travelers: 1, travel_style: null, interests: [], accommodation: null, transportation: null, starting_city: null,
+        additional_notes: null, budget: null,
+      },
+      days: [
+        { day_number: 1, date: "2026-12-04", summary: null, daily_cost: null, weather: null, activities: [], restaurants: [] },
+        { day_number: 2, date: "2026-12-05", summary: null, daily_cost: null, weather: null, activities: [], restaurants: [] },
+      ],
+      hotels: [],
+      transportation: [],
+      budgetLines: [],
+      expenses: [],
+      packing: [],
+      liveWeather: {},
+      flights: [
+        { direction: "inbound", airline: "TAP", flight_number: "TP1", from_airport: "LHR", to_airport: "LIS", booking_reference: "XYZ", local_date: "2026-12-04", local_time: "15:20:00" },
+      ],
+    }
+    const snap = buildChatSnapshot(input)
+    expect(snap.flights).toEqual([
+      { direction: "inbound", label: "TP1 (TAP), LHR to LIS", date: "2026-12-04", time: "15:20", bookingReference: "XYZ" },
+    ])
+    expect(snap.flightDayNotes).toEqual([{ dayNumber: 1, note: "You land at 15:20; plans start from 17:20." }])
+    const text = tripFactLines(snap)
+    expect(text).toContain("Flight (the traveller's own, entered by hand): arriving · TP1 (TAP), LHR to LIS · lands 2026-12-04 at 15:20 local time · booking reference XYZ")
+    expect(text).toContain("Day 1 and the flights: You land at 15:20; plans start from 17:20.")
+  })
+})

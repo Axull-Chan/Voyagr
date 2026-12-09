@@ -834,6 +834,60 @@ export type Database = {
           },
         ]
       }
+      trip_flights: {
+        Row: {
+          airline: string | null
+          booking_reference: string | null
+          created_at: string
+          direction: string
+          flight_number: string | null
+          from_airport: string | null
+          id: string
+          local_date: string
+          local_time: string
+          to_airport: string | null
+          trip_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          airline?: string | null
+          booking_reference?: string | null
+          created_at?: string
+          direction: string
+          flight_number?: string | null
+          from_airport?: string | null
+          id?: string
+          local_date: string
+          local_time: string
+          to_airport?: string | null
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          airline?: string | null
+          booking_reference?: string | null
+          created_at?: string
+          direction?: string
+          flight_number?: string | null
+          from_airport?: string | null
+          id?: string
+          local_date?: string
+          local_time?: string
+          to_airport?: string | null
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_flights_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       trip_notes: {
         Row: {
           body: string

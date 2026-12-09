@@ -1,3 +1,4 @@
+import { dayWindow, flightLabel, type FlightLike } from "@/lib/trips/flights"
 import type {
   ChatBudgetFacts,
   ChatForecast,
@@ -123,6 +124,8 @@ export interface ChatSnapshotInput {
   bookings?: StayBookingRow[]
   /** Live forecast by date; empty when unavailable. */
   liveWeather: Record<string, DayWeather>
+  /** The traveller's own flights; absent reads as none. */
+  flights?: FlightLike[]
 }
 
 const num = (value: number | string | null | undefined): number | null => {
@@ -376,5 +379,16 @@ export function buildChatSnapshot(input: ChatSnapshotInput): ChatItinerarySnapsh
       checked: input.packing.filter((item) => item.is_checked).length,
       total: input.packing.length,
     },
+    flights: (input.flights ?? []).map((f) => ({
+      direction: f.direction === "inbound" ? ("inbound" as const) : ("outbound" as const),
+      label: flightLabel(f),
+      date: f.local_date,
+      time: f.local_time.slice(0, 5),
+      bookingReference: f.booking_reference,
+    })),
+    flightDayNotes: days.flatMap((day) => {
+      const window = dayWindow(day.date, input.flights ?? [])
+      return window ? [{ dayNumber: day.day_number, note: window.note }] : []
+    }),
   }
 }

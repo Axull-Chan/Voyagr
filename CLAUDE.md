@@ -2643,3 +2643,69 @@ came from bots.
   opacity with no offset; with motion on, the visibility counts are identical to
   `main`. Not verified: real screen readers, and that the bot traffic stops
   reporting (watch `error_events` id 5 after deploying, then resolve it).
+
+## Calendar export and flights (Dec 2026)
+
+**Calendar export (.ics).** "Add to calendar (.ics)" in the trip's "..." menu hits
+`/trips/[id]/export/calendar` (same access rules as the JSON export). Builder:
+`services/trip-calendar.ts` (pure, tested); zone: `services/destination-timezone.ts`.
+- **Times are the destination's clock.** The zone comes from `tz-lookup` (CC0, offline,
+  ~150 kB, server-only) on a real coordinate: a booked/primary stay first, else the first
+  located activity. Timed events carry `TZID=<IANA>` plus a VTIMEZONE built from `Intl` over
+  the trip's dates (each offset change found by an hourly scan, narrowed to the minute), so
+  Outlook, which doesn't know IANA names, still gets it right. No coordinate = floating times.
+  Checked with an independent parser (Python `icalendar`): 09:30 Lisbon stays 09:30 across
+  the 29 March DST change.
+- **Nothing invented:** an untimed activity is an all-day "(no set time)" event; no duration
+  = no DTEND; restaurants (no times) aren't exported; example stays are left out; a planned
+  stay says "Planned stay (not booked)"; booked/test stays are labelled as everywhere else.
+  Stays are all-day through the check-out day and `TRANSP:TRANSPARENT`.
+- RFC 5545 details pinned by tests: escaping, 75-octet folding by UTF-8 bytes without
+  splitting a character, CRLF, stable UIDs (`activity-<id>@voyagr`, `stay-…`, `flight-…`).
+
+**Flights** (migration `20261209120000_add_trip_flights.sql`, **not yet applied live**).
+One inbound and one outbound per trip, typed in from the ticket (Flights panel in the trip's
+side rail). Only the date and time are required; both are **the destination's local time**
+(arrival for inbound, departure for outbound), the same clock as the activities, so no zone
+is stored.
+- **Own table, on purpose:** `transportation` is generated plan data that regenerate deletes,
+  Change dates moves and Duplicate copies; a flight from a ticket must survive all three. RLS
+  through the trip's owner (expenses pattern), `unique (trip_id, direction)`, length checks,
+  `anon` revoked, no TRUNCATE/REFERENCES/TRIGGER for `authenticated`. Tested on a throwaway
+  local Postgres 16: 14 role scenarios (owner CRUD, other user can't read/write/move a flight
+  onto their trip, anon denied, Change dates doesn't move it, Duplicate doesn't copy it, trip
+  delete cascades); 6 SQL mutations, 5 caught. The survivor (dropping the update policy's
+  `WITH CHECK`) is not a hole: Postgres reuses `USING` for the new row.
+  `database.types.ts` was hand-edited; regenerate after applying.
+- **The rules** (`lib/trips/flights.ts`, pure): arrival day starts at landing + 2 h; departure
+  day ends at departure - 3 h; days before landing / after leaving are blocked; a day with no
+  usable time (late landing, early flight, same-day in and out) is blocked. Arriving the day
+  before the trip or leaving the day after is normal and not warned about; anything further
+  out, or a departure not after the arrival, is.
+- **Generation** (`generateIntoTrip`): reads the trip's flights (a brand-new trip has none; a
+  draft being generated can), tells the model each affected day's window, `planDayRoute`
+  takes an `earliest` start, and `fitItineraryToFlights` (`lib/trips/flights-itinerary.ts`)
+  then removes whatever still doesn't fit, whichever provider ran (mock included), with a
+  warning per item. Meals are judged by usual hours (breakfast 07:00-10:30, lunch 12:00-15:00,
+  dinner 18:00-22:00). Nothing is moved or invented there.
+- **Existing trips:** saving a flight never touches the itinerary. The day shows "You land at
+  15:20; plans start from 17:20.", marks clashing stops, and offers **Fit around flight**
+  (`proposeFlightFix` in `replan.ts`): per clashing stop, a free time the same day, else the
+  lightest day the flights leave free, else drop it; each step simulated with the apply
+  action's placement and kept only if nothing clashes and no day gains a tight/busy problem.
+  No model call, no quota; reviewed and applied in the chat like the other replans.
+- **Everywhere else:** calendar (land/fly-out events, no end), JSON export (`flights`, ids
+  dropped), PDF ("Your flights"), chat snapshot (each flight + each day's note, with a grounding
+  rule not to invent flights or schedule outside the window).
+- **Verified:** 853 unit tests (flight rules, post-pass, replan, prompt, schema, every surface);
+  14 TypeScript mutations, 3 slipped first and 2 were fixed by stronger tests; the third
+  (skipping blocked days when choosing a destination) is redundant with the clash check. The
+  Flights panel, dialog and day note were rendered on a temporary probe page (since deleted)
+  in a production build at 1280 and 375 px: no console errors, every input labelled, Esc closes,
+  no overflow (the first render overflowed by 131 px at 375 because a long, truncated flight
+  name widened the mobile grid track; the name now wraps).
+- **Not verified:** anything against the live database (the migration isn't applied), the
+  actions, the panel on the real trip page with a signed-in user, the Fit-around-flight
+  proposal applied end to end, the calendar file imported into Google/Apple/Outlook. Not built:
+  flights in the creation wizard (add them to a draft, then Generate), connections/multi-leg,
+  flight lookup by number.

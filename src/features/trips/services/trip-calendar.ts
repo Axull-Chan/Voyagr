@@ -1,9 +1,10 @@
 import { bookedStayLabel, bookingFactsForStay, isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
 import type { TripDetail } from "@/features/trips/queries/trip-detail"
+import { flightLabel } from "@/lib/trips/flights"
 
 /**
- * The trip as an iCalendar (.ics) file (RFC 5545): one event per activity and
- * one all-day event per stay.
+ * The trip as an iCalendar (.ics) file (RFC 5545): one event per activity,
+ * one all-day event per stay, and the traveller's own flights.
  *
  * Times are the destination's wall clock, the same clock the itinerary is
  * planned in. With a known time zone each timed event carries `TZID=<zone>`
@@ -363,6 +364,34 @@ function stayEvents(detail: TripDetail): { events: CalendarEvent[]; dates: strin
   return { events, dates }
 }
 
+/** Each flight at its destination-local time: landing (inbound) or take-off (outbound). No end is invented. */
+function flightEvents(detail: TripDetail): { events: CalendarEvent[]; dates: string[] } {
+  const events: CalendarEvent[] = []
+  const dates: string[] = []
+  for (const flight of detail.flights ?? []) {
+    const minutes = minutesOf(flight.local_time)
+    const start = minutes === null ? null : localDateTime(flight.local_date, minutes)
+    if (!start) continue
+    const inbound = flight.direction === "inbound"
+    events.push({
+      uid: `flight-${flight.id}@voyagr`,
+      summary: `${inbound ? "Land" : "Fly out"}: ${flightLabel(flight)}`,
+      start,
+      end: null,
+      allDay: false,
+      description: [
+        inbound ? "Arrival time as entered from your ticket." : "Departure time as entered from your ticket.",
+        flight.booking_reference ? `Booking reference ${flight.booking_reference}.` : null,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      location: (inbound ? flight.to_airport : flight.from_airport) ?? undefined,
+    })
+    dates.push(flight.local_date)
+  }
+  return { events, dates }
+}
+
 function eventLines(event: CalendarEvent, zone: string | null, stamp: string): string[] {
   const lines = ["BEGIN:VEVENT", `UID:${event.uid}`, `DTSTAMP:${stamp}`]
   if (event.allDay) {
@@ -387,7 +416,8 @@ export function buildTripCalendar(detail: TripDetail, options: CalendarOptions):
   const zone = options.timeZone && isKnownTimeZone(options.timeZone) ? options.timeZone : null
   const activities = activityEvents(detail)
   const stays = stayEvents(detail)
-  const events = [...stays.events, ...activities.events]
+  const flights = flightEvents(detail)
+  const events = [...flights.events, ...stays.events, ...activities.events]
   const stamp = utcStamp(options.now)
 
   const lines = [
@@ -401,7 +431,7 @@ export function buildTripCalendar(detail: TripDetail, options: CalendarOptions):
   if (zone) lines.push(`X-WR-TIMEZONE:${zone}`)
 
   const timed = events.some((e) => !e.allDay)
-  const span = dateSpan(activities.dates)
+  const span = dateSpan([...activities.dates, ...flights.dates])
   if (zone && timed && span) lines.push(...buildVTimezone(zone, span.first, span.last))
 
   for (const event of events) lines.push(...eventLines(event, zone, stamp))
