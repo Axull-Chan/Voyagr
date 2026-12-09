@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 
+import { bookingConfig } from "@/lib/config/providers"
+
 import {
   LegalLink,
   LegalPage,
@@ -10,15 +12,20 @@ import {
 export const metadata: Metadata = {
   title: "Terms of Use",
   description:
-    "The ground rules for using Voyagr, a portfolio project: AI itineraries can be wrong, hotel booking runs in test mode, third-party data is provided as is, and there is no warranty.",
+    "The ground rules for using Voyagr, a portfolio project: AI itineraries can be wrong, hotel bookings are paid to and processed by Nuitée Connect, third-party data is provided as is, and there is no warranty.",
 }
 
 export default function TermsPage() {
+  // Read at build time (the page is static, and booking settings only change
+  // with a redeploy), so the test-mode notice disappears with the switch to live.
+  const booking = bookingConfig()
+  const testMode = booking.enabled && booking.mode === "sandbox"
+
   return (
     <LegalPage
       title="Terms of Use"
       summary="Short and plain. Voyagr is a demonstration project, and using it means accepting that it comes as it is."
-      updated="5 December 2026"
+      updated="9 December 2026"
     >
       <LegalSection id="what" heading="What Voyagr is">
         <p>
@@ -26,10 +33,11 @@ export default function TermsPage() {
           can do: you describe a trip, it drafts an itinerary, a budget and
           a packing list, and you can edit them. It is a demonstration
           built by one person, not a commercial service. It may change,
-          break or disappear at any time. Voyagr is free: the paid plans on
-          the landing page are marked as coming soon, the app has no payment
-          system, and nothing is ever charged. Hotel booking currently runs
-          in test mode; see{" "}
+          break or disappear at any time. Voyagr itself is free: the paid
+          plans on the landing page are marked as coming soon and Voyagr
+          never charges you. The one thing you can pay for through the app
+          is a hotel booking, and that payment goes to the booking provider,
+          not to Voyagr; see{" "}
           <LegalLink href="#bookings">Hotel bookings</LegalLink> below.
         </p>
       </LegalSection>
@@ -60,15 +68,16 @@ export default function TermsPage() {
           does not own or run any property, and it does not set prices,
           availability or cancellation terms.
         </p>
-        <p>
-          <strong>Test mode.</strong> For now, every booking is made in the
-          provider&rsquo;s test (sandbox) environment. The payment form only
-          accepts Stripe&rsquo;s published test card numbers, no card is
-          charged, no money moves, and a test booking is not a reservation
-          you can rely on at a real hotel. Pages in the booking flow say so
-          while this is the case, and a test booking stays labelled
-          &ldquo;Test booking&rdquo; afterwards.
-        </p>
+        {testMode ? (
+          <p>
+            <strong>Test mode right now.</strong> Bookings are currently made
+            in the provider&rsquo;s test (sandbox) environment: the payment
+            form only accepts Stripe&rsquo;s published test card numbers, no
+            card is charged, and a test booking is not a reservation at a real
+            hotel. It stays labelled &ldquo;Test booking&rdquo;. The payment
+            terms below apply once real bookings are switched on.
+          </p>
+        ) : null}
         <ul>
           <li>
             <strong>What applies to a booking.</strong> The price, taxes,
@@ -77,16 +86,62 @@ export default function TermsPage() {
             subject to the hotel&rsquo;s own rules.
           </li>
           <li>
+            <strong>Who takes your payment.</strong> Nuit&eacute;e Connect
+            (LiteAPI) is the merchant of record for the card payment. You pay
+            them directly, through a payment form provided by their payment
+            processor, Stripe, and the charge appears on your card statement
+            under Nuit&eacute;e Connect&rsquo;s statement descriptor, which
+            may not mention Voyagr. Your card details go straight to Stripe:
+            Voyagr never sees or stores your card number.
+          </li>
+          <li>
+            <strong>The price you pay.</strong> The total shown at checkout,
+            after the final price check, is the amount charged, in the
+            currency shown. If that isn&rsquo;t your card&rsquo;s currency,
+            your card issuer may convert it at its own rate and add its own
+            foreign-transaction or card fees; those are between you and your
+            issuer.
+          </li>
+          <li>
             <strong>Prices can change until you book.</strong> The app
             re-checks the price with the hotel before booking and asks you to
             accept any change, up or down.
           </li>
           <li>
-            <strong>Cancelling.</strong> A confirmed booking can be cancelled
-            from its page in the app. Whether anything is refunded depends on
-            the cancellation terms shown at booking; a non-refundable rate is
-            never free to cancel, and the app cannot override the
-            hotel&rsquo;s terms.
+            <strong>Cancelling and refunds.</strong> A confirmed booking can
+            be cancelled from its page in the app. Whether anything is
+            refunded depends on the hotel&rsquo;s cancellation terms shown at
+            booking; a non-refundable rate is never free to cancel, and the
+            app cannot override those terms. A refund is paid by
+            Nuit&eacute;e Connect back to the card you paid with; how long it
+            takes to show on your statement depends on your card issuer.
+          </li>
+          <li>
+            <strong>Payments that don&rsquo;t become a booking.</strong> Your
+            card may be authorised (a hold placed) before the booking itself
+            is completed. If the booking is then not completed, the hold is
+            not taken as a payment: it is released automatically when the
+            authorisation expires, under Nuit&eacute;e Connect&rsquo;s and
+            Stripe&rsquo;s rules. When it disappears from your statement
+            depends on your card issuer.
+          </li>
+          <li>
+            <strong>Receipts.</strong> For a confirmed booking, the
+            provider&rsquo;s invoice can be downloaded as a PDF from the
+            booking&rsquo;s page in the app. The trip&rsquo;s PDF export lists
+            the booking with its confirmation code and exact price and points
+            to that page for the receipt.
+          </li>
+          <li>
+            <strong>Disputes and chargebacks.</strong> If something about a
+            charge is wrong, contact us first (see{" "}
+            <LegalLink href="#changes">Changes and contact</LegalLink>) or
+            Nuit&eacute;e Connect&rsquo;s booking support, quoting the
+            booking&rsquo;s confirmation code; many problems can be fixed by a
+            cancellation or refund. You can also dispute the charge with your
+            card issuer. Because Nuit&eacute;e Connect is the merchant of
+            record, a dispute or chargeback is handled between your issuer and
+            Nuit&eacute;e Connect, not by Voyagr.
           </li>
           <li>
             <strong>Unconfirmed bookings.</strong> Occasionally the app
@@ -102,11 +157,6 @@ export default function TermsPage() {
             details for the booking.
           </li>
         </ul>
-        <p>
-          Before real bookings are switched on, these terms will be updated
-          to say who takes payment and how refunds, receipts and payment
-          disputes are handled.
-        </p>
       </LegalSection>
 
       <LegalSection id="third-party" heading="Third-party data">

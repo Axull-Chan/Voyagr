@@ -2597,6 +2597,18 @@ dashboard check of `/terms`.
   signed-in user, and the server actions against the database. The actions aren't unit-tested; the pure rules
   they call are.
 
+**Phase 7 — live cutover prep (Dec 2026).** `/terms` (dated 9 Dec) now states the live payment terms:
+Nuitée Connect is merchant of record (Stripe form, their statement descriptor, Voyagr never sees card
+numbers), the checkout total is the charge (issuer FX/card fees are the issuer's), refunds follow the hotel's
+cancellation terms back to the original card, uncompleted authorisation holds lapse under Nuitée/Stripe's
+rules, the invoice is downloadable from the booking page (the trip PDF points there; it doesn't contain it),
+and disputes go to Voyagr/Nuitée support or the card issuer, handled between issuer and Nuitée. The
+"Before real bookings…" paragraph is gone. A "Test mode right now" paragraph renders only when
+`bookingConfig()` is sandbox **at build time** (the page is static), so flipping to live needs a redeploy,
+which env changes need anyway. No statement-descriptor name or hold duration is stated: neither was
+confirmed. Pre-cutover check (2026-12-09): `hotel_bookings` and `booking_rate_events` were both empty, so no
+test rows block deletion — but the user's sandbox walkthrough also left no trace in this database.
+
 ## Hydration and reduced motion (Dec 2026)
 
 React error #418 ("server HTML didn't match") had been in `error_events` since
