@@ -315,7 +315,14 @@ function buildStays(detail: TripDetail, generatedAt: Date): PdfStay[] {
       // No guest name, email or provider id is ever loaded into this model.
       const facts = [
         hotel.nights ? `${hotel.nights} nights` : null,
-        booked?.total != null ? `${money(booked.total, booked.currency)} paid (exact)` : null,
+        booked?.total != null
+          ? booked.test
+            ? `${money(booked.total, booked.currency)} (test - nothing was charged)`
+            : `${money(booked.total, booked.currency)} paid (exact)`
+          : null,
+        // The receipt itself is the provider's invoice PDF; it carries the
+        // provider's own reference, which this export deliberately doesn't load.
+        booked && !booked.test ? "Receipt: download it from this stay's booking page in Voyagr" : null,
       ]
         .filter(Boolean)
         .join("  ·  ")
@@ -324,7 +331,11 @@ function buildStays(detail: TripDetail, generatedAt: Date): PdfStay[] {
         address: hotel.address,
         facts: facts || null,
         isExample: false,
-        booking: booked?.confirmationCode ? `Booked - confirmation ${booked.confirmationCode}` : "Booked",
+        booking: booked?.test
+          ? `Test booking${booked.confirmationCode ? ` - confirmation ${booked.confirmationCode}` : ""} - not a real reservation`
+          : booked?.confirmationCode
+            ? `Booked - confirmation ${booked.confirmationCode}`
+            : "Booked",
         cancellation: booked
           ? cancellationText({ refundable: booked.refundable, freeUntil: booked.refundableUntil }, generatedAt).text
           : null,

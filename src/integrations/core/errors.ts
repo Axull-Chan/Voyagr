@@ -28,12 +28,18 @@ export class IntegrationError extends Error {
    * (LiteAPI returns the same code under several statuses).
    */
   readonly providerCode?: string
+  /**
+   * The provider's longer explanation (`error.description`), scrubbed like the
+   * message. LiteAPI puts the reason here when one code covers several cases
+   * (2014 "booking incomplete" is "payment not completed" or a lookup fault).
+   */
+  readonly providerDescription?: string
 
   constructor(
     provider: string,
     kind: IntegrationErrorKind,
     message: string,
-    options?: { status?: number; cause?: unknown; providerCode?: string }
+    options?: { status?: number; cause?: unknown; providerCode?: string; providerDescription?: string }
   ) {
     super(message, { cause: options?.cause })
     this.name = "IntegrationError"
@@ -41,6 +47,7 @@ export class IntegrationError extends Error {
     this.kind = kind
     this.status = options?.status
     this.providerCode = options?.providerCode
+    this.providerDescription = options?.providerDescription
   }
 
   /** Only transient classes are worth a second attempt. */

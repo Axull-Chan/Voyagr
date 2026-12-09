@@ -13,6 +13,8 @@ import type { BookingConfig } from "@/lib/config/providers"
  *                              GET  /bookings/{id}           one booking
  *                              GET  /bookings/?bookingStartDate=&bookingEndDate=   find ours by clientReference
  *                              PUT  /bookings/{id}           cancel
+ *  - api.wlbl.cloud/v1         GET  /invoices/{id}?attachment&key=   the guest's invoice PDF
+ *    (the key travels in the URL, so this is only ever called from the server)
  *  - Auth: `X-API-Key` header (redacted from every error by core/http.ts).
  *  - Match on `error.code`, not the HTTP status; rates can answer HTTP 200
  *    with an `error` object (2001, no availability).
@@ -80,6 +82,14 @@ export interface PrebookResult {
   roomName: string | null
   boardName: string | null
   cancellation: Cancellation
+  /**
+   * The payment session for this prebook (`usePaymentSdk: true`): the Stripe
+   * client secret the browser mounts the payment form with, and the
+   * transaction id book is paid with. Each prebook makes a new pair and they
+   * can't be fetched again, so the id is stored at once; the secret is never
+   * stored, only handed to the traveller's browser for this checkout.
+   */
+  payment: { secretKey: string; transactionId: string }
 }
 
 export interface BookingRecord {
@@ -227,6 +237,9 @@ export function parsePrebookResponse(body: unknown): PrebookResult {
   const total = num(data?.price)
   const currency = str(data?.currency)
   if (!data || !prebookId || total === null || !currency) throw invalid("a prebook without prebookId, price or currency")
+  const secretKey = str(data.secretKey)
+  const transactionId = str(data.transactionId)
+  if (!secretKey || !transactionId) throw invalid("a prebook without a payment session (secretKey and transactionId)")
   const rate = obj(arr(obj(arr(data.roomTypes)[0])?.rates)[0])
   return {
     prebookId,
@@ -238,6 +251,7 @@ export function parsePrebookResponse(body: unknown): PrebookResult {
     roomName: str(rate?.name),
     boardName: str(rate?.boardName),
     cancellation: parseCancellation(rate?.cancellationPolicies),
+    payment: { secretKey, transactionId },
   }
 }
 
@@ -351,17 +365,21 @@ export async function prebook(cfg: EnabledBookingConfig, offerId: string): Promi
     headers: headers(cfg),
     timeoutMs: CHECKOUT_TIMEOUT_MS,
     retries: 0,
-    // Hosted payment SDK is for live mode; the sandbox flow uses ACC_CREDIT_CARD.
-    body: { offerId, usePaymentSdk: false },
+    // One payment path in both modes: the traveller pays in the Stripe payment
+    // form with this session, and book is paid with its transactionId. A
+    // sandbox key gives a test session (Stripe test cards, nothing charged).
+    body: { offerId, usePaymentSdk: true },
   })
   return parsePrebookResponse(body)
 }
 
 export interface BookRequest {
   prebookId: string
+  /** From the same prebook as `prebookId`; the payment the traveller completed. */
+  transactionId: string
   /** Our idempotency key: a repeat is refused by the provider with 4005. */
   clientReference: string
-  holder: { firstName: string; lastName: string; email: string; phone?: string | null }
+  holder: { firstName: string; lastName: string; email: string }
 }
 
 export async function book(cfg: EnabledBookingConfig, req: BookRequest): Promise<BookingRecord> {
@@ -369,7 +387,6 @@ export async function book(cfg: EnabledBookingConfig, req: BookRequest): Promise
     firstName: req.holder.firstName,
     lastName: req.holder.lastName,
     email: req.holder.email,
-    ...(req.holder.phone ? { phone: req.holder.phone } : {}),
   }
   const body = await fetchJson<unknown>(PROVIDER, `${cfg.bookBase}/rates/book`, {
     method: "POST",
@@ -377,16 +394,17 @@ export async function book(cfg: EnabledBookingConfig, req: BookRequest): Promise
     timeoutMs: CHECKOUT_TIMEOUT_MS,
     retries: 0,
     // An error body that echoes the guest back must not carry them into logs.
-    redact: [holder.firstName, holder.lastName, holder.email, req.holder.phone ?? null, req.clientReference],
+    redact: [holder.firstName, holder.lastName, holder.email, req.clientReference, req.transactionId],
     body: {
       prebookId: req.prebookId,
       clientReference: req.clientReference,
       customTags: { [VOYAGR_REF_TAG]: req.clientReference },
       holder,
       guests: [{ occupancyNumber: 1, firstName: holder.firstName, lastName: holder.lastName, email: holder.email }],
-      // Sandbox: simulates payment, nothing is charged (docs). Config refuses
-      // any non-sandbox key, so this can't reach a real card.
-      payment: { method: "ACC_CREDIT_CARD" },
+      // The payment the traveller completed in the Stripe form, from the same
+      // prebook. The provider refuses an unpaid one (2014 "payment not
+      // completed") rather than booking it.
+      payment: { method: "TRANSACTION_ID", transactionId: req.transactionId },
     },
   })
   const root = obj(body)
@@ -461,4 +479,42 @@ export async function cancelBooking(cfg: EnabledBookingConfig, bookingId: string
     currency: str(data.currency),
     sandbox: bool(root?.sandbox),
   }
+}
+
+// ---------------------------------------------------------------------------
+// Invoice (the guest's receipt)
+// ---------------------------------------------------------------------------
+
+export const LITEAPI_INVOICE_BASE = "https://api.wlbl.cloud/v1/invoices"
+const INVOICE_TIMEOUT_MS = 20_000
+/** A receipt is a few hundred kB at most; anything far larger is not one. */
+export const MAX_INVOICE_BYTES = 10 * 1024 * 1024
+
+/**
+ * Downloads a confirmed booking's invoice PDF. The provider takes the API key as
+ * a query parameter, so the URL is never put into an error, a log or a
+ * response: every failure below is built from a fixed message.
+ */
+export async function fetchInvoicePdf(
+  cfg: EnabledBookingConfig,
+  bookingId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<Uint8Array<ArrayBuffer>> {
+  const url = `${LITEAPI_INVOICE_BASE}/${encodeURIComponent(bookingId)}?attachment&key=${encodeURIComponent(cfg.apiKey)}`
+  let res: Response
+  try {
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(INVOICE_TIMEOUT_MS), headers: { accept: "application/pdf" } })
+  } catch {
+    // Deliberately not chained as the cause: a fetch error can carry the URL.
+    throw new IntegrationError(PROVIDER, "unavailable", "The invoice service couldn't be reached.")
+  }
+  if (!res.ok) {
+    const kind = res.status === 429 ? "rate_limited" : res.status >= 500 ? "unavailable" : "unauthorized"
+    throw new IntegrationError(PROVIDER, kind, `The invoice service answered HTTP ${res.status}.`, { status: res.status })
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  if (bytes.byteLength > MAX_INVOICE_BYTES) throw invalid("an invoice larger than 10 MB")
+  // "%PDF-" — anything else (an HTML error page answered with 200) is not a receipt.
+  if (bytes.byteLength < 5 || String.fromCharCode(...bytes.subarray(0, 5)) !== "%PDF-") throw invalid("an invoice that isn't a PDF")
+  return bytes
 }

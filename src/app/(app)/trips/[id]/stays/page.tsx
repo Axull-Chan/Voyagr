@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/supabase/server"
 import { bookingConfig } from "@/lib/config/providers"
+import { canStartNewBooking } from "@/lib/bookings/booking-access"
 import { HotelSearch } from "@/features/bookings/components/hotel-search"
 import { SandboxNotice } from "@/features/bookings/components/sandbox-notice"
 import { getTripBookings } from "@/features/bookings/queries/bookings"
@@ -30,7 +31,8 @@ export default async function StaysSearchPage({ params }: { params: Promise<{ id
     .maybeSingle()
   if (!trip) notFound()
 
-  const enabled = bookingConfig().enabled
+  const cfg = bookingConfig()
+  const access = canStartNewBooking(cfg)
   const openCheckout = (await getTripBookings(id)).find((b) => bookingStatusView(b.status).inCheckout)
 
   return (
@@ -44,17 +46,15 @@ export default async function StaysSearchPage({ params }: { params: Promise<{ id
         <p className="text-muted-foreground text-sm">Rooms near the places on your trip in {trip.destination}.</p>
       </header>
 
-      {!enabled ? (
-        <p className="text-muted-foreground border-border border-t py-10 text-center text-sm">
-          Hotel booking isn&apos;t available right now.
-        </p>
+      {!access.ok ? (
+        <p className="text-muted-foreground border-border border-t py-10 text-center text-sm">{access.error}</p>
       ) : !trip.start_date || !trip.end_date ? (
         <p className="text-muted-foreground border-border border-t py-10 text-center text-sm">
           Add dates to this trip first — use Change dates in the trip&apos;s menu.
         </p>
       ) : (
         <>
-          <SandboxNotice />
+          {cfg.enabled && cfg.mode === "sandbox" ? <SandboxNotice /> : null}
           {openCheckout ? (
             <p className="text-sm">
               You have a checkout in progress for {openCheckout.hotel_name}.{" "}

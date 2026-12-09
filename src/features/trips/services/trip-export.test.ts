@@ -202,8 +202,13 @@ describe("a booked stay in the export", () => {
     expect(out.hotels[0]).toMatchObject({
       name: "Casa do Rio",
       source: "booking",
-      booking: { status: "booked", confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundable: false, refundableUntil: null },
+      booking: { status: "booked", test: false, confirmationCode: "2Q8XK1", total: 438.2, currency: "EUR", refundable: false, refundableUntil: null },
     })
+  })
+
+  it("marks a test booking as one", () => {
+    const test = buildTripExport({ ...withBooking, stayBookings: [{ ...bookingRow, mode: "sandbox" }] } as unknown as TripDetail)
+    expect(test.hotels[0]).toMatchObject({ booking: { test: true } })
   })
 
   it("strips guest details, provider ids and the expense's booking link", () => {

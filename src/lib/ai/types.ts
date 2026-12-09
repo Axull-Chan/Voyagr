@@ -349,6 +349,8 @@ export interface ChatStayFacts {
 
 export interface ChatStayBooking {
   status: "booked"
+  /** Made in test mode: nothing charged, no room held. Optional so older snapshots read as real. */
+  test?: boolean
   confirmationCode: string | null
   /** Exactly what was paid, in `currency`. */
   total: number | null

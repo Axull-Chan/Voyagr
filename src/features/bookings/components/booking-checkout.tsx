@@ -1,10 +1,10 @@
 "use client"
 
-import { useId, useState, useTransition } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
-import { CalendarDays, Loader2, RefreshCw } from "lucide-react"
+import { CalendarDays, Download, Loader2, RefreshCw } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,20 +16,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import { formatCurrency } from "@/lib/trips/trip-domain"
 import { formatDateRange } from "@/features/trips/components/trip-card"
 import {
   acceptPriceChangeAction,
   addBookingToTripAction,
-  bookRoomAction,
   cancelBookingAction,
+  completeBookingAction,
   discardSelectionAction,
   prebookRoomAction,
   resolvePendingBookingAction,
+  type BookRoomResult,
 } from "@/features/bookings/actions/booking.actions"
+import { PaymentStep, stripeFor } from "@/features/bookings/components/payment-step"
+import { TestBookingBadge } from "@/features/bookings/components/sandbox-notice"
+import {
+  isPaymentReturn,
+  stepForIntentStatus,
+  stepForRedirectStatus,
+  type PaymentReturnStep,
+} from "@/features/bookings/services/payment-return"
+import { isTestBooking } from "@/lib/bookings/booking-access"
 import {
   bookingStatusView,
   cancellationText,
@@ -55,12 +63,35 @@ const TONE: Record<StatusTone, string> = {
   danger: "text-destructive",
 }
 
-export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
+export interface CheckoutPayment {
+  /** Stripe publishable key for the booking's own mode, or null (not configured, or another mode). */
+  publishableKey: string | null
+  /** Why a new payment can't start right now (kill switch, form not configured). */
+  pausedReason: string | null
+  /** The deployment runs in the booking's own mode (a preview never touches a live booking). */
+  modeMatches: boolean
+}
+
+export function BookingCheckout({ booking, payment }: { booking: CheckoutBooking; payment: CheckoutPayment }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  // The Stripe client secret for the current price check: held in memory only
+  // (never stored, never in a URL we build). Lost on reload -> "Continue to
+  // payment" runs a fresh price check, which opens a fresh payment.
+  const [clientSecret, setClientSecret] = useState<string | null>(null)
+  const returning = usePaymentReturn(
+    booking,
+    payment.publishableKey,
+    (r) => {
+      if (!r.ok) setError(r.error)
+      else if (r.message) setMessage(r.message)
+    },
+    // A payment that didn't go through can be retried with the same payment (Stripe's guidance).
+    setClientSecret
+  )
 
   const view = bookingStatusView(booking.status)
   // Computed at render: the page is server-rendered fresh on every visit and refresh.
@@ -74,6 +105,29 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
   const cancel = cancellationText(storedCancellation(booking.cancellation_policy, booking.refundable_until))
   const tripHref = booking.trip_id ? `/trips/${booking.trip_id}` : "/trips"
   const searchHref = booking.trip_id ? `/trips/${booking.trip_id}/stays` : "/trips"
+
+  function checkPrice() {
+    setError(null)
+    setMessage(null)
+    setClientSecret(null)
+    setBusyLabel("Checking with the hotel…")
+    startTransition(async () => {
+      const r = await prebookRoomAction(booking.id)
+      setBusyLabel(null)
+      if (!r.ok) setError(r.error)
+      else setClientSecret(r.clientSecret)
+      router.refresh()
+    })
+  }
+
+  function onBooked(r: BookRoomResult) {
+    setClientSecret(null)
+    if (!r.ok) setError(r.error)
+    else setMessage(r.message)
+    router.refresh()
+  }
+
+  const canPay = payment.modeMatches && !payment.pausedReason && payment.publishableKey !== null
 
   function run(label: string, fn: () => Promise<{ ok: boolean; error?: string; message?: string } & Record<string, unknown>>) {
     setError(null)
@@ -98,6 +152,7 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
           <h1 id="checkout-heading" className="text-headline text-foreground">
             {booking.hotel_name}
           </h1>
+          {isTestBooking(booking.mode) ? <TestBookingBadge /> : null}
           {booking.address ? <p className="text-muted-foreground text-sm">{booking.address}</p> : null}
           <p className="text-muted-foreground text-sm">
             {needsAcceptance ? "The hotel quoted a different price. Review it before you continue." : view.description}
@@ -115,14 +170,33 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
           </p>
         ) : null}
 
-        {booking.status === "room_selected" ? (
+        {returning ? (
+          <p role="status" className="text-foreground inline-flex items-center gap-2 text-sm">
+            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            {returning}
+          </p>
+        ) : null}
+
+        {!payment.modeMatches && (booking.status === "room_selected" || booking.status === "prebooked") ? (
+          <p className="text-muted-foreground text-sm">
+            {isTestBooking(booking.mode)
+              ? "This was a test checkout started before real bookings were switched on. Nothing was charged. Please search again."
+              : "This checkout can only be continued on the live Voyagr site."}
+          </p>
+        ) : null}
+
+        {booking.status === "room_selected" && payment.modeMatches && payment.pausedReason ? (
+          <p className="text-muted-foreground text-sm">{payment.pausedReason}</p>
+        ) : null}
+
+        {booking.status === "room_selected" && canPay && !returning ? (
           <div className="space-y-3">
             <p className="text-muted-foreground text-sm">
               Prices change quickly. Checking asks the hotel to confirm this room and price right now — it can take
               up to two minutes.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Button size="lg" disabled={pending} onClick={() => run("Checking with the hotel…", () => prebookRoomAction(booking.id))}>
+              <Button size="lg" disabled={pending} onClick={checkPrice}>
                 {busyLabel ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
                 {busyLabel ?? "Check price and availability"}
               </Button>
@@ -131,7 +205,7 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
           </div>
         ) : null}
 
-        {booking.status === "prebooked" && needsAcceptance ? (
+        {booking.status === "prebooked" && needsAcceptance && canPay && !returning ? (
           <div className="space-y-3">
             <p role="alert" className="border-notice-border bg-notice text-notice-foreground rounded-sm border px-3 py-2 text-sm">
               {change}
@@ -145,15 +219,38 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
           </div>
         ) : null}
 
-        {booking.status === "prebooked" && !needsAcceptance ? (
-          <GuestForm
-            disabled={pending}
-            busyLabel={busyLabel}
-            cancel={cancel}
-            totalLabel={totalText(shownTotal, booking.currency, nights)}
-            onSubmit={(guest) => run("Booking…", () => bookRoomAction({ bookingId: booking.id, guest }))}
-            onRecheck={() => run("Checking with the hotel…", () => prebookRoomAction(booking.id))}
-          />
+        {booking.status === "prebooked" && !needsAcceptance && payment.modeMatches && payment.pausedReason && !returning ? (
+          <p className="text-muted-foreground text-sm">{payment.pausedReason}</p>
+        ) : null}
+
+        {booking.status === "prebooked" && !needsAcceptance && canPay && !returning ? (
+          clientSecret && payment.publishableKey ? (
+            <PaymentStep
+              bookingId={booking.id}
+              publishableKey={payment.publishableKey}
+              clientSecret={clientSecret}
+              initialGuest={{
+                firstName: booking.guest_first_name ?? "",
+                lastName: booking.guest_last_name ?? "",
+                email: booking.guest_email ?? "",
+              }}
+              totalLabel={totalText(shownTotal, booking.currency, nights)}
+              cancelText={cancel.text}
+              disabled={pending}
+              onBooked={onBooked}
+              onRecheck={checkPrice}
+            />
+          ) : (
+            <div className="space-y-3">
+              <p className="text-muted-foreground text-sm">
+                The price was checked earlier. Continuing re-checks it with the hotel and opens the payment form.
+              </p>
+              <Button size="lg" disabled={pending} onClick={checkPrice}>
+                {busyLabel ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+                {busyLabel ?? "Continue to payment"}
+              </Button>
+            </div>
+          )
         ) : null}
 
         {booking.status === "booking" || booking.status === "pending_confirmation" ? (
@@ -175,7 +272,7 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
         ) : null}
 
         {booking.status === "booked" ? (
-          <BookedDetails booking={booking} cancel={cancel} disabled={pending} total={shownTotal} />
+          <BookedDetails booking={booking} cancel={cancel} disabled={pending} total={shownTotal} receipt={payment.modeMatches} />
         ) : null}
 
         {booking.status === "failed" || booking.status === "cancelled" ? (
@@ -207,7 +304,7 @@ export function BookingCheckout({ booking }: { booking: CheckoutBooking }) {
             }
           />
           <SummaryRow label="Guests" value={`${booking.adults} ${booking.adults === 1 ? "adult" : "adults"}${booking.children ? `, ${booking.children} ${booking.children === 1 ? "child" : "children"}` : ""}`} />
-          <SummaryRow label={booking.status === "booked" ? "Paid" : "Total"} value={<span className="text-data-md">{formatCurrency(shownTotal, booking.currency)}</span>} />
+          <SummaryRow label={booking.status === "booked" ? (isTestBooking(booking.mode) ? "Total (not charged)" : "Paid") : "Total"} value={<span className="text-data-md">{formatCurrency(shownTotal, booking.currency)}</span>} />
           <SummaryRow label="Cancellation" value={cancel.text} />
         </dl>
       </aside>
@@ -244,96 +341,19 @@ function DiscardButton({ bookingId, searchHref, disabled, label = "Choose a diff
   )
 }
 
-function GuestForm({
-  disabled,
-  busyLabel,
-  cancel,
-  totalLabel,
-  onSubmit,
-  onRecheck,
-}: {
-  disabled: boolean
-  busyLabel: string | null
-  cancel: { text: string; tone: "positive" | "caution" }
-  totalLabel: string
-  onSubmit: (guest: { firstName: string; lastName: string; email: string; phone: string | null }) => void
-  onRecheck: () => void
-}) {
-  const id = useId()
-  const [first, setFirst] = useState("")
-  const [last, setLast] = useState("")
-  const [email, setEmail] = useState("")
-  const [phone, setPhone] = useState("")
-  const [errors, setErrors] = useState<Record<string, string>>({})
-
-  function submit(event: React.FormEvent) {
-    event.preventDefault()
-    const next: Record<string, string> = {}
-    if (!first.trim()) next.first = "Enter a first name."
-    if (!last.trim()) next.last = "Enter a last name."
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = "Enter a valid email."
-    if (phone.trim() && !/^\+?[0-9 ()-]{6,24}$/.test(phone.trim())) next.phone = "Enter a valid phone number, or leave it empty."
-    setErrors(next)
-    if (Object.keys(next).length > 0) return
-    onSubmit({ firstName: first.trim(), lastName: last.trim(), email: email.trim(), phone: phone.trim() || null })
-  }
-
-  const field = (key: string, label: string, input: React.ReactElement<React.ComponentProps<"input">>) => (
-    <div className="grid gap-1.5">
-      <Label htmlFor={`${id}-${key}`}>{label}</Label>
-      {input}
-      {errors[key] ? (
-        <p id={`${id}-${key}-error`} role="alert" className="text-destructive text-sm">
-          {errors[key]}
-        </p>
-      ) : null}
-    </div>
-  )
-  const common = (key: string) => ({
-    id: `${id}-${key}`,
-    "aria-invalid": errors[key] ? true : undefined,
-    "aria-describedby": errors[key] ? `${id}-${key}-error` : undefined,
-  })
-
-  return (
-    <form onSubmit={submit} noValidate className="space-y-5">
-      <h2 className="text-day-heading text-foreground">Lead guest</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field("first", "First name", <Input {...common("first")} autoComplete="given-name" value={first} onChange={(e) => setFirst(e.target.value)} />)}
-        {field("last", "Last name", <Input {...common("last")} autoComplete="family-name" value={last} onChange={(e) => setLast(e.target.value)} />)}
-        {field("email", "Email", <Input {...common("email")} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />)}
-        {field("phone", "Phone (optional)", <Input {...common("phone")} type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />)}
-      </div>
-      <p className="text-muted-foreground text-caption">
-        Sent to the hotel and our booking provider to hold the room. The email gets the booking details.
-      </p>
-      <div className="border-border space-y-1 border-t pt-4">
-        <p className="text-data-md text-foreground">{totalLabel}</p>
-        <p className={cn("text-sm", cancel.tone === "positive" ? "text-foreground" : "text-muted-foreground")}>{cancel.text}</p>
-      </div>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button type="submit" size="lg" disabled={disabled}>
-          {busyLabel ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
-          {busyLabel ?? "Book"}
-        </Button>
-        <Button type="button" size="lg" variant="outline" disabled={disabled} onClick={onRecheck}>
-          Check the price again
-        </Button>
-      </div>
-    </form>
-  )
-}
-
 function BookedDetails({
   booking,
   cancel,
   disabled,
   total,
+  receipt,
 }: {
   booking: CheckoutBooking
   cancel: { text: string; tone: "positive" | "caution" }
   disabled: boolean
   total: number
+  /** Offer the provider's invoice (only from a deployment in the booking's own mode). */
+  receipt: boolean
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -370,6 +390,20 @@ function BookedDetails({
       </div>
       <p className="text-data-md text-foreground">{formatCurrency(total, booking.currency)}</p>
       <p className="text-sm">{cancel.text}</p>
+      {receipt && booking.trip_id ? (
+        <p className="text-sm">
+          <a
+            href={`/trips/${booking.trip_id}/stays/${booking.id}/invoice`}
+            className="text-primary focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-sm font-medium underline underline-offset-4 focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <Download aria-hidden="true" className="size-4" />
+            Download receipt (PDF)
+          </a>
+          <span className="text-muted-foreground text-caption block">
+            {isTestBooking(booking.mode) ? "A test invoice: nothing was charged." : "Issued by our booking provider, which took the payment."}
+          </span>
+        </p>
+      ) : null}
       {booking.trip_id && !booking.hotel_id ? (
         <AddToTrip bookingId={booking.id} />
       ) : (
@@ -443,4 +477,78 @@ function AddToTrip({ bookingId }: { bookingId: string }) {
       </Button>
     </div>
   )
+}
+
+/**
+ * Finishes a checkout when the bank sends the traveller back here
+ * (`?payment=return&payment_intent=…&payment_intent_client_secret=…&redirect_status=…`).
+ * Asks Stripe what happened to the payment, books if it went through, and
+ * strips Stripe's parameters from the address bar either way so the client
+ * secret doesn't sit in history. Runs once per page load; a repeat call is
+ * harmless anyway (`completeBookingAction` is a compare-and-set).
+ * Returns the line to show while it works, or null.
+ */
+function usePaymentReturn(
+  booking: Pick<CheckoutBooking, "id" | "status">,
+  publishableKey: string | null,
+  report: (r: BookRoomResult) => void,
+  retryWith: (clientSecret: string) => void
+): string | null {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const started = useRef(false)
+  const [line, setLine] = useState<string | null>(null)
+  const reportRef = useRef(report)
+  reportRef.current = report
+
+  useEffect(() => {
+    if (started.current || !isPaymentReturn(params)) return
+    started.current = true
+    const clientSecret = params.get("payment_intent_client_secret")
+    const redirectStatus = params.get("redirect_status")
+    const strip = () => router.replace(pathname, { scroll: false })
+    if (booking.status !== "prebooked") {
+      strip()
+      return
+    }
+
+    // No cleanup/cancel flag on purpose: `started` already makes this run once,
+    // and cancelling on unmount (React's dev double-mount) would drop the only run.
+    void (async () => {
+      setLine("Checking your payment…")
+      let step: PaymentReturnStep = stepForRedirectStatus(redirectStatus)
+      if (publishableKey && clientSecret) {
+        try {
+          const stripe = await stripeFor(publishableKey)
+          const res = await stripe?.retrievePaymentIntent(clientSecret)
+          if (res?.paymentIntent) step = stepForIntentStatus(res.paymentIntent.status)
+        } catch {
+          // Fall back to redirect_status; the provider still refuses an unpaid booking.
+        }
+      }
+      if (step.kind === "wait") {
+        // Keep the address as it is, so reloading the page checks again.
+        setLine(null)
+        reportRef.current({ ok: false, error: step.message })
+        return
+      }
+      strip()
+      if (step.kind === "retry") {
+        setLine(null)
+        reportRef.current({ ok: false, error: step.message })
+        if (clientSecret) retryWith(clientSecret)
+        return
+      }
+      setLine("Booking your room…")
+      const result = await completeBookingAction(booking.id)
+      setLine(null)
+      reportRef.current(result)
+      router.refresh()
+    })()
+    // Deliberately once per page load: params are read the first time only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  return line
 }

@@ -9,12 +9,21 @@ vi.mock("@/features/bookings/services/report-booking", () => ({
 
 import type { BookingRecord, EnabledBookingConfig } from "@/integrations/liteapi/client"
 import { runBookingMaintenance } from "@/features/bookings/services/booking-maintenance"
-import { settlePendingBooking } from "@/features/bookings/services/booking-lifecycle"
+import { settlePendingBooking, warnIfModeMismatch } from "@/features/bookings/services/booking-lifecycle"
 import { fakeClient, type Row, type Tables } from "@/test/fake-supabase"
 
 const NOW = new Date("2026-12-01T12:00:00Z")
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString()
-const CFG: EnabledBookingConfig = { enabled: true, mode: "sandbox", apiKey: "sand_x", dataBase: "d", bookBase: "b" }
+const CFG: EnabledBookingConfig = {
+  enabled: true,
+  mode: "sandbox",
+  apiKey: "sand_x",
+  dataBase: "d",
+  bookBase: "b",
+  acceptingNew: true,
+  pausedReason: null,
+  publishableKey: "pk_test_x",
+}
 
 function booking(over: Row = {}): Row {
   return {
@@ -166,6 +175,17 @@ describe("the scheduled job", () => {
     expect(tables.hotel_bookings![0]!.status).toBe("pending_confirmation")
   })
 
+  it("escalates a live booking after an hour, a test booking not until 72", async () => {
+    const { tables, service } = world([
+      booking({ id: "live", mode: "live", created_at: ago(61) }),
+      booking({ id: "test", mode: "sandbox", created_at: ago(61) }),
+    ])
+    await runBookingMaintenance({ service, cfg: null, now: NOW })
+    expect(reports.filter((r) => r.step === "escalation")).toHaveLength(1)
+    expect(tables.hotel_bookings!.find((b) => b.id === "live")!.escalated_at).toBe(NOW.toISOString())
+    expect(tables.hotel_bookings!.find((b) => b.id === "test")!.escalated_at).toBeNull()
+  })
+
   it("re-adds a booked stay that never reached its trip", async () => {
     const { tables, service } = world([
       booking({ status: "booked", booking_id: "B1", final_total: 438.2, confirmation_code: "2Q8XK1" }),
@@ -203,5 +223,18 @@ describe("the scheduled job", () => {
     }
     const summary = await runBookingMaintenance({ service, cfg: CFG, now: NOW, findBooking: find })
     expect(summary).toMatchObject({ checked: 2, booked: 1, stillUnknown: 1, errors: 1 })
+  })
+})
+
+describe("the provider's sandbox flag", () => {
+  const row = booking() as unknown as Parameters<typeof warnIfModeMismatch>[2]
+  it("is reported loudly when it disagrees with our mode, in either direction", async () => {
+    await warnIfModeMismatch(CFG, { ...CONFIRMED, sandbox: true }, row)
+    await warnIfModeMismatch({ ...CFG, mode: "live" }, { ...CONFIRMED, sandbox: false }, row)
+    await warnIfModeMismatch(CFG, { ...CONFIRMED, sandbox: null }, row)
+    expect(reports).toHaveLength(0)
+    await warnIfModeMismatch(CFG, { ...CONFIRMED, sandbox: false }, row)
+    await warnIfModeMismatch({ ...CFG, mode: "live" }, { ...CONFIRMED, sandbox: true }, row)
+    expect(reports.map((r) => r.step)).toEqual(["not-sandbox", "not-sandbox"])
   })
 })

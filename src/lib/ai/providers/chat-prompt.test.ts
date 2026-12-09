@@ -236,6 +236,13 @@ describe("booked stays in the prompt", () => {
     expect(line).not.toContain("est.")
   })
 
+  it("never presents a test booking as a reservation", () => {
+    const line = stayLine({ name: "Casa do Rio", nights: 2, pricePerNight: null, isExample: false, booking: { ...booking, test: true } }, "EUR")
+    expect(line).toContain("TEST booking")
+    expect(line).toContain("not a real reservation")
+    expect(line).not.toContain("BOOKED reservation")
+  })
+
   it("says non-refundable and a missing code plainly rather than leaving gaps to fill", () => {
     const line = stayLine(
       { name: "X", nights: 1, pricePerNight: null, isExample: false, booking: { ...booking, confirmationCode: null, refundable: false, refundableUntil: null } },

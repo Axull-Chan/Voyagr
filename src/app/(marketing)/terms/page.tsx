@@ -18,7 +18,7 @@ export default function TermsPage() {
     <LegalPage
       title="Terms of Use"
       summary="Short and plain. Voyagr is a demonstration project, and using it means accepting that it comes as it is."
-      updated="1 December 2026"
+      updated="5 December 2026"
     >
       <LegalSection id="what" heading="What Voyagr is">
         <p>
@@ -62,10 +62,12 @@ export default function TermsPage() {
         </p>
         <p>
           <strong>Test mode.</strong> For now, every booking is made in the
-          provider&rsquo;s test (sandbox) environment. No card is charged,
-          no money moves, and a test booking is not a reservation you can
-          rely on at a real hotel. Pages in the booking flow say so while
-          this is the case.
+          provider&rsquo;s test (sandbox) environment. The payment form only
+          accepts Stripe&rsquo;s published test card numbers, no card is
+          charged, no money moves, and a test booking is not a reservation
+          you can rely on at a real hotel. Pages in the booking flow say so
+          while this is the case, and a test booking stays labelled
+          &ldquo;Test booking&rdquo; afterwards.
         </p>
         <ul>
           <li>

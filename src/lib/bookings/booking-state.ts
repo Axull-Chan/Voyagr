@@ -121,6 +121,8 @@ export type BookOutcome =
   | { kind: "confirmed" }
   | { kind: "declined" }
   | { kind: "price_changed" }
+  /** The provider says the card payment didn't complete: nothing was charged or booked. */
+  | { kind: "payment_not_completed" }
   | { kind: "unknown" }
 
 export function statusAfterBook(outcome: BookOutcome): BookingStatus {
@@ -130,7 +132,9 @@ export function statusAfterBook(outcome: BookOutcome): BookingStatus {
     case "declined":
       return "failed"
     case "price_changed":
-      // Refused before charging; the traveller picks the room again.
+    case "payment_not_completed":
+      // Refused before anything was charged or held; the traveller checks the
+      // room again, which also gives a fresh payment session.
       return "room_selected"
     case "unknown":
       return "pending_confirmation"

@@ -254,6 +254,7 @@ describe("a booked stay", () => {
   const bookingRow = {
     hotel_id: "hotel-b",
     status: "booked",
+    mode: "live",
     confirmation_code: "2Q8XK1",
     final_total: 438.2,
     currency: "EUR",
@@ -284,11 +285,20 @@ describe("a booked stay", () => {
     expect(model.stays[0]).toMatchObject({
       name: "Casa do Rio",
       booking: "Booked - confirmation 2Q8XK1",
-      facts: "2 nights  ·  €438.20 paid (exact)",
+      facts: "2 nights  ·  €438.20 paid (exact)  ·  Receipt: download it from this stay's booking page in Voyagr",
       cancellation: "Free cancellation until 25 Feb 2027, 09:59 UTC",
       isExample: false,
     })
     expect(model.stays[0]!.facts).not.toContain("est.")
+  })
+
+  it("labels a test booking as not real, never as paid, and offers no receipt", () => {
+    const test = build({ hotels: [bookedHotel], stayBookings: [{ ...bookingRow, mode: "sandbox" }] })
+    expect(test.stays[0]).toMatchObject({
+      booking: "Test booking - confirmation 2Q8XK1 - not a real reservation",
+      facts: "2 nights  ·  €438.20 (test - nothing was charged)",
+    })
+    expect(JSON.stringify(test.stays)).not.toMatch(/paid|Receipt/)
   })
 
   it("prints no guest details or provider ids", () => {
