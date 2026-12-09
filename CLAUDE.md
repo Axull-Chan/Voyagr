@@ -144,7 +144,8 @@ committed before the next begins — don't skip ahead without the user's go-ahea
   `revoke_hotel_bookings_extra_grants` (2026-11-25), and `link_expenses_to_hotel_bookings`
   (2026-12-01, version `20261201094110`), and `booking_maintenance` (2026-12-02, version
   `20261202095454`), and `booking_payments_and_rate_limits` (2026-12-09, version `20261209091811`)
-  — see "Hotel booking" below.
+  — see "Hotel booking" below — and `add_trip_flights` (2026-12-09, version `20261209115036`;
+  see "Calendar export and flights").
   Before applying the first, the live `duplicate_trip` was found to differ from the
   repo **only in comments** (stripped when first applied; the 139 code lines hash
   identically), so restating it changed nothing but the intended booking rule.
@@ -2663,7 +2664,8 @@ came from bots.
 - RFC 5545 details pinned by tests: escaping, 75-octet folding by UTF-8 bytes without
   splitting a character, CRLF, stable UIDs (`activity-<id>@voyagr`, `stay-…`, `flight-…`).
 
-**Flights** (migration `20261209120000_add_trip_flights.sql`, **not yet applied live**).
+**Flights** (migration `20261209120000_add_trip_flights.sql`, applied live 2026-12-09 as version
+`20261209115036`).
 One inbound and one outbound per trip, typed in from the ticket (Flights panel in the trip's
 side rail). Only the date and time are required; both are **the destination's local time**
 (arrival for inbound, departure for outbound), the same clock as the activities, so no zone
@@ -2676,7 +2678,13 @@ is stored.
   onto their trip, anon denied, Change dates doesn't move it, Duplicate doesn't copy it, trip
   delete cascades); 6 SQL mutations, 5 caught. The survivor (dropping the update policy's
   `WITH CHECK`) is not a hole: Postgres reuses `USING` for the new row.
-  `database.types.ts` was hand-edited; regenerate after applying.
+  **Live checks after applying:** from the catalog, the columns, the 9 constraints (unique
+  `(trip_id, direction)`, FK `on delete cascade`), RLS on with the four own-row policies (update
+  has USING and WITH CHECK), grants only SELECT/INSERT/UPDATE/DELETE for `authenticated`, nothing
+  for `anon`/PUBLIC, 0 rows. A rolled-back `DO` block as two real users: the owner can add and read,
+  a second inbound is refused, adding to or moving onto another user's trip is refused, the other
+  user reads 0 and updates 0 rows, `anon` is refused; the table was still empty afterwards. Security
+  advisors identical before and after. Regenerated types matched the hand edit exactly.
 - **The rules** (`lib/trips/flights.ts`, pure): arrival day starts at landing + 2 h; departure
   day ends at departure - 3 h; days before landing / after leaving are blocked; a day with no
   usable time (late landing, early flight, same-day in and out) is blocked. Arriving the day
@@ -2704,8 +2712,7 @@ is stored.
   in a production build at 1280 and 375 px: no console errors, every input labelled, Esc closes,
   no overflow (the first render overflowed by 131 px at 375 because a long, truncated flight
   name widened the mobile grid track; the name now wraps).
-- **Not verified:** anything against the live database (the migration isn't applied), the
-  actions, the panel on the real trip page with a signed-in user, the Fit-around-flight
+- **Not verified:** the server actions against the live database, the panel on the real trip page with a signed-in user, the Fit-around-flight
   proposal applied end to end, the calendar file imported into Google/Apple/Outlook. Not built:
   flights in the creation wizard (add them to a draft, then Generate), connections/multi-leg,
   flight lookup by number.
