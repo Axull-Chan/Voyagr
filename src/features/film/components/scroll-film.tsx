@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import { useReducedMotion } from "framer-motion"
 
+import { useHydrated } from "@/hooks/use-hydrated"
 import { cn } from "@/lib/utils"
 import {
   beatOpacity,
@@ -66,6 +67,10 @@ export function ScrollFilm({
   const [loadedCount, setLoadedCount] = useState(0)
   const [ready, setReady] = useState(false)
   const prefersReducedMotion = useReducedMotion()
+  // The server can't know the preference, so it always renders the film; the
+  // still may only replace it after hydration, or the first client render
+  // differs from the server HTML (React #418).
+  const hydrated = useHydrated()
 
   const draw = useCallback((index: number) => {
     const canvas = canvasRef.current
@@ -194,7 +199,7 @@ export function ScrollFilm({
   // Reduced motion: a scroll-scrubbed film is exactly the large, scroll-
   // coupled movement this preference asks us to drop. Serve one still frame
   // and lay the beats out as ordinary stacked copy instead.
-  if (prefersReducedMotion) {
+  if (hydrated && prefersReducedMotion) {
     return (
       <section className="relative isolate overflow-hidden">
         <Image

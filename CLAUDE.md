@@ -690,6 +690,12 @@ when it did work here it just confirmed what the CSS should already do.
   + features) got the fix at once, not just the new section — see
   `hero-mockup-card.tsx`'s ambient loops and `floating-badge.tsx` for the
   same pattern.
+  **Superseded for `RevealItem` (Dec 2026):** the `fadeIn` swap changed the
+  server-vs-client markup (the server can't know the preference), so
+  reduced-motion visitors got a React hydration mismatch. `RevealItem` now
+  always uses `slideUp`; the root `<MotionConfig reducedMotion="user">` already
+  makes the `y` move instant, leaving only the fade. See "Hydration and
+  reduced motion" below.
 - **A transient false alarm while checking for horizontal overflow at
   768px**: `document.documentElement.scrollWidth` briefly read 4px over
   `clientWidth`. Root cause: the QA visibility override only forces
@@ -2590,3 +2596,38 @@ dashboard check of `/terms`.
   3-D Secure, the invoice endpoint (its host isn't reachable from the build container), anything with a
   signed-in user, and the server actions against the database. The actions aren't unit-tested; the pure rules
   they call are.
+
+## Hydration and reduced motion (Dec 2026)
+
+React error #418 ("server HTML didn't match") had been in `error_events` since
+18 November (37 occurrences, route `/`, headless Chrome). Cause: two client
+components chose their **markup** from `useReducedMotion()` during render. The
+server can't see `prefers-reduced-motion`, so it rendered the motion version;
+a reduced-motion browser rendered something else on its first pass.
+Reproduced by loading `/` in Playwright with `reducedMotion: 'reduce'` (dev
+server for the readable diff; production for the minified #418), and on the
+live site the same way. Ordinary browsers never saw it, which is why it only
+came from bots.
+
+- `ScrollFilm` swapped the whole film for the still -> React threw #418 and
+  rebuilt the hero on the client. It now swaps only after hydration
+  (`useHydrated()`, `src/hooks/use-hydrated.ts`, a `useSyncExternalStore` that
+  is false on the server and during hydration). This is what the
+  accessibility notes already described ("the still only exists after
+  hydration"); the code hadn't matched them. Frames are still not preloaded
+  for reduced motion (0 frame requests, checked).
+- `RevealItem` swapped `slideUp` for `fadeIn` -> an attribute mismatch
+  (`transform` in the server HTML, none on the client). Fixed by always using
+  `slideUp` (see the superseded note above). Gating it on hydration instead
+  would have left content stuck 16 px down, because `fadeIn` never sets `y: 0`.
+- **Rule:** don't choose elements, variants or initial styles from a
+  browser-only value (media query, storage, viewport) during render. Gate the
+  markup with `useHydrated()`, or let `MotionConfig` handle the motion.
+  Changing only `animate` (as `floating-badge.tsx`/`hero-mockup-card.tsx` do) is
+  fine: it sets no server-rendered style.
+- **Verified:** no hydration errors on `/`, `/blue-hour`, `/login`, `/privacy` at
+  1280 and 390 px, reduced motion on and off, in dev and a production build;
+  with reduced motion the still replaces the film and every reveal ends at full
+  opacity with no offset; with motion on, the visibility counts are identical to
+  `main`. Not verified: real screen readers, and that the bot traffic stops
+  reporting (watch `error_events` id 5 after deploying, then resolve it).
