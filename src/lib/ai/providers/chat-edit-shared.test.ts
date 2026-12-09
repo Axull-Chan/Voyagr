@@ -365,3 +365,19 @@ describe("resolveChatOperations — day summaries and no-ops", () => {
     expect(warnings).toHaveLength(1)
   })
 })
+
+describe("operation cap (enforced here, not in the response schema)", () => {
+  it("keeps only the first six operations", () => {
+    const ops = Array.from({ length: 9 }, (_, i) =>
+      op({ kind: "reword_day_summary", dayNumber: 1, summary: `Summary ${i + 1}` })
+    )
+    const { operations } = resolve(...ops)
+    expect(operations).toHaveLength(6)
+    expect(operations.at(-1)).toMatchObject({ summary: "Summary 6" })
+  })
+
+  it("refuses a fractional day number", () => {
+    const { operations } = resolve(op({ kind: "reword_day_summary", dayNumber: 1.5, summary: "x" }))
+    expect(operations).toHaveLength(0)
+  })
+})
