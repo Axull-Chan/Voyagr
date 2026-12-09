@@ -1,8 +1,8 @@
 "use client"
 
-import { motion, useReducedMotion } from "framer-motion"
+import { motion } from "framer-motion"
 
-import { fadeIn, slideUp, staggerContainer } from "@/lib/motion"
+import { slideUp, staggerContainer } from "@/lib/motion"
 
 interface RevealProps {
   children: React.ReactNode
@@ -45,11 +45,14 @@ export function RevealItem({
   children: React.ReactNode
   className?: string
 }) {
-  const prefersReducedMotion = useReducedMotion()
-
+  // Always slideUp, so the server HTML and the first client render match. A
+  // reduced-motion swap here made them differ (the server can't know the
+  // preference) and React logged a hydration mismatch. Reduced motion is
+  // still honoured: the root <MotionConfig reducedMotion="user"> makes the
+  // y move jump straight to its end, leaving only the opacity fade.
   return (
     <motion.div
-      variants={prefersReducedMotion ? fadeIn : slideUp}
+      variants={slideUp}
       className={className}
     >
       {children}
