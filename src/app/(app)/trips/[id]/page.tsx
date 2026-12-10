@@ -226,10 +226,16 @@ export default async function TripDetailPage({ params, searchParams }: TripDetai
       : []
   })
 
-  // The calendar view: only for a trip whose days have dates. Every time on it
-  // is the destination's wall clock (as stored); the zone is only a label.
-  const calendarView =
-    days.length > 0 ? buildTripCalendarView({ days, hotels, stayBookings, flights }) : null
+  // The calendar view: for any trip with dates. A draft with no days yet gets
+  // its own dates, empty, so its flights and stays still show. Every time on
+  // it is the destination's wall clock (as stored); the zone is only a label.
+  const calendarView = buildTripCalendarView({
+    days,
+    hotels,
+    stayBookings,
+    flights,
+    tripDates: { start: trip.start_date, end: trip.end_date },
+  })
   const zone = calendarView ? destinationTimeZone(detail) : null
   const initialView: PlanView = calendarView && viewParam === "calendar" ? "calendar" : "list"
 

@@ -95,7 +95,44 @@ describe("monthRangeLabel", () => {
 describe("buildTripCalendarView", () => {
   it("returns null for a trip with no dated days", () => {
     expect(buildTripCalendarView({ ...base, days: [{ dayNumber: 1, date: null, activities: [] }] })).toBeNull()
+    // Undated itinerary days aren't replaced by the trip's dates: their numbers wouldn't match the list.
+    expect(
+      buildTripCalendarView({ ...base, days: [{ dayNumber: 1, date: null, activities: [] }], tripDates: { start: "2026-11-24", end: "2026-11-26" } })
+    ).toBeNull()
     expect(buildTripCalendarView({ ...base, days: [] })).toBeNull()
+  })
+
+  it("dates a draft with no days from the trip's own dates, every day empty", () => {
+    const view = buildTripCalendarView({
+      ...base,
+      days: [],
+      flights: [flight("inbound", "2026-11-24", "12:31")],
+      tripDates: { start: "2026-11-24", end: "2026-11-27" },
+    })!
+    expect(view.hasItinerary).toBe(false)
+    expect(Object.keys(view.details)).toEqual(["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"])
+    expect(view.details["2026-11-27"]!.dayNumber).toBe(4)
+    expect(Object.values(view.details).every((d) => d.timed.length === 0 && d.untimed.length === 0)).toBe(true)
+    expect(view.details["2026-11-24"]!.flights).toHaveLength(1)
+    expect(view.details["2026-11-24"]!.bands.some((b) => b.kind === "buffer")).toBe(true)
+    expect(view.details["2026-11-24"]!.stays[0]!.edge).toBe("check-in")
+    expect(view.initialDate).toBe("2026-11-24")
+  })
+
+  it("prefers itinerary days over the trip's dates, and marks the view as planned", () => {
+    const view = buildTripCalendarView({ ...base, tripDates: { start: "2026-11-20", end: "2026-11-30" } })!
+    expect(view.hasItinerary).toBe(true)
+    expect(Object.keys(view.details)).toEqual(["2026-11-24", "2026-11-25", "2026-11-26"])
+  })
+
+  it("gives a draft no calendar when its dates are missing, reversed or longer than a trip can be", () => {
+    const draft = { ...base, days: [] }
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: null, end: "2026-11-27" } })).toBeNull()
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: "2026-11-27", end: "2026-11-24" } })).toBeNull()
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: "2026-11-24", end: "2026-11-3x" } })).toBeNull()
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: "2026-11-01", end: "2026-11-30" } })).not.toBeNull()
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: "2026-11-01", end: "2026-12-01" } })).toBeNull()
+    expect(buildTripCalendarView({ ...draft, tripDates: { start: "2026-11-24", end: "2026-11-24" } })!.hasItinerary).toBe(false)
   })
 
   it("lays the trip out in Monday-first weeks with padding outside the trip", () => {

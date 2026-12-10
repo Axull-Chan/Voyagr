@@ -67,6 +67,11 @@ export function TripCalendar({
       <p className="text-muted-foreground text-xs">
         All times are local to {zoneLabel}, as on your tickets and in the day list.
       </p>
+      {view.hasItinerary ? null : (
+        <p className="text-muted-foreground text-sm">
+          No stops planned yet. Your dates, flights and stays are shown; generate the itinerary to fill in the days.
+        </p>
+      )}
 
       <div>
         <p className="text-foreground mb-2 text-sm font-medium">{view.rangeLabel}</p>
@@ -85,7 +90,7 @@ export function TripCalendar({
         <Legend view={view} />
       </div>
 
-      {detail ? <DayPanel detail={detail} /> : null}
+      {detail ? <DayPanel detail={detail} hasItinerary={view.hasItinerary} /> : null}
     </div>
   )
 }
@@ -197,7 +202,7 @@ function span(from: number, to: number, detail: CalendarDayDetail): string {
   return `${(Math.max(0, to - from) / (detail.endMinutes - detail.startMinutes)) * 100}%`
 }
 
-function DayPanel({ detail }: { detail: CalendarDayDetail }) {
+function DayPanel({ detail, hasItinerary }: { detail: CalendarDayDetail; hasItinerary: boolean }) {
   const planViews = usePlanViews()
   const hours: number[] = []
   for (let m = detail.startMinutes; m < detail.endMinutes; m += 60) hours.push(m)
@@ -210,7 +215,7 @@ function DayPanel({ detail }: { detail: CalendarDayDetail }) {
         <h3 id={`cal-day-${detail.date}`} className="text-day-heading text-foreground">
           {detail.heading}
         </h3>
-        {detail.dayNumber !== null && planViews ? (
+        {detail.dayNumber !== null && hasItinerary && planViews ? (
           <Button variant="ghost" size="sm" onClick={() => planViews.showDayInList(detail.dayNumber as number)}>
             <ListIcon aria-hidden="true" />
             Open in day list
@@ -248,7 +253,11 @@ function DayPanel({ detail }: { detail: CalendarDayDetail }) {
 
       {empty ? (
         <p className="text-muted-foreground mt-4 text-sm">
-          {detail.dayNumber === null ? "Not part of the itinerary." : "Nothing planned this day."}
+          {detail.dayNumber === null
+            ? "Not part of the itinerary."
+            : hasItinerary
+              ? "Nothing planned this day."
+              : "Nothing planned yet."}
         </p>
       ) : null}
 

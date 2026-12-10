@@ -2720,6 +2720,11 @@ is stored.
 **Calendar view (Dec 2026).** The trip page's itinerary has two tabs, "Day by day" (the existing
 list) and "Calendar", when the trip's days have dates (`trip-plan-views.tsx`, `trip-calendar.tsx`;
 model in `lib/trips/trip-calendar-view.ts`, pure and tested).
+- **Drafts get it too.** A trip with no itinerary days yet uses its own start and end
+  dates (every day empty, "Nothing planned yet.", no "Open in day list"), so flights and
+  stays added before generating still show. Not for undated trips, trips whose days
+  exist but are undated (their numbers wouldn't match the list), or ranges over
+  `MAX_TRIP_DAYS`. `hasItinerary` on the view says which case it is.
 - **The grid** is Monday-first weeks over the trip's dates. It stretches to flights or stays up to
   7 days outside the trip, e.g. an overnight arrival the day before. Each cell shows the day's stop
   count, plane icons for arrival and departure, a warning if a stop clashes with a flight, and a
