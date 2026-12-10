@@ -17,7 +17,11 @@ export default function TripDetailLoading() {
       <div className="grid gap-8 lg:grid-cols-[1fr_20rem] lg:items-start lg:gap-10">
         {/* The day plan: open articles separated by rules, never cards. */}
         <div className="min-w-0">
-          <Skeleton className="mb-4 h-6 w-32" />
+          {/* Heading and the "Day by day" / "Calendar" tabs. */}
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+            <Skeleton className="h-6 w-32" />
+            <Skeleton className="h-11 w-44" />
+          </div>
           <div className="divide-y divide-border">
             {[0, 1, 2].map((i) => (
               <div key={i} className="space-y-3 py-6 first:pt-0">
