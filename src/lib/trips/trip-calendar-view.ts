@@ -1,6 +1,7 @@
 import { bookedStayLabel, bookingFactsForStay, isBookedStay, staysForSummary } from "@/lib/bookings/booked-stay"
 import type { StayBookingRow } from "@/lib/bookings/booked-stay"
 import { fromMinutes, toMinutes } from "@/lib/trips/activity-schedule"
+import { MAX_TRIP_DAYS } from "@/lib/trips/trip-domain"
 import {
   ARRIVAL_BUFFER_MINUTES,
   DEPARTURE_BUFFER_MINUTES,
@@ -56,6 +57,11 @@ export interface CalendarViewInput {
   hotels: readonly CalendarStayInput[]
   stayBookings: readonly StayBookingRow[]
   flights: readonly FlightLike[]
+  /**
+   * The trip's own dates. Used only when there are no itinerary days yet (a
+   * draft), so the calendar can still show the dates, flights and stays.
+   */
+  tripDates?: { start: string | null; end: string | null }
 }
 
 export type StayKind = "booked" | "test" | "planned" | "example"
@@ -152,6 +158,11 @@ export interface TripCalendarView {
   initialDate: string
   /** "November 2026", "November – December 2026", "December 2026 – January 2027". */
   rangeLabel: string
+  /**
+   * False when the dates come from the trip itself because nothing has been
+   * planned yet: there is no day list to jump to, and every day is empty.
+   */
+  hasItinerary: boolean
 }
 
 export const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const
@@ -433,11 +444,31 @@ function cellSummary(detail: CalendarDayDetail): string {
 }
 
 /**
- * The calendar for a trip, or null when it has no dated days (an undated trip
- * has nothing to put on a calendar; the day list is the only view then).
+ * Empty days covering the trip's own dates, for a trip with no itinerary days
+ * yet. Null when the dates are missing, reversed or longer than a trip can be.
+ */
+function draftDays(dates: CalendarViewInput["tripDates"]): (CalendarDayInput & { date: string })[] | null {
+  const start = dates?.start
+  const end = dates?.end
+  if (!start || !end || !parse(start) || !parse(end)) return null
+  if (daysBetween(start, end) + 1 > MAX_TRIP_DAYS) return null
+  const days: (CalendarDayInput & { date: string })[] = []
+  for (let date = start, n = 1; date <= end; date = addDays(date, 1), n++) {
+    days.push({ dayNumber: n, date, activities: [] })
+  }
+  // Reversed dates leave this empty, which means no calendar.
+  return days
+}
+
+/**
+ * The calendar for a trip, or null when there is nothing to date it by. A trip
+ * with itinerary days uses their dates; a trip with none yet (a draft) uses its
+ * own start and end, with every day empty. An undated trip gets no calendar.
  */
 export function buildTripCalendarView(input: CalendarViewInput): TripCalendarView | null {
-  const dated = input.days.filter((d): d is CalendarDayInput & { date: string } => Boolean(d.date && parse(d.date)))
+  const fromItinerary = input.days.filter((d): d is CalendarDayInput & { date: string } => Boolean(d.date && parse(d.date)))
+  const draft = input.days.length === 0 ? draftDays(input.tripDates) : null
+  const dated = fromItinerary.length > 0 ? fromItinerary : (draft ?? [])
   if (dated.length === 0) return null
 
   const tripDates = dated.map((d) => d.date).sort()
@@ -489,5 +520,11 @@ export function buildTripCalendarView(input: CalendarViewInput): TripCalendarVie
     }
   }
 
-  return { weeks, details, initialDate: tripStart, rangeLabel: monthRangeLabel(rangeStart, rangeEnd) }
+  return {
+    weeks,
+    details,
+    initialDate: tripStart,
+    rangeLabel: monthRangeLabel(rangeStart, rangeEnd),
+    hasItinerary: fromItinerary.length > 0,
+  }
 }
